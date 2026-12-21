@@ -1,0 +1,10 @@
+from std.List use List, [], ◌∷◌, ◌++◌, map
+from std.Path use ap, refl, ◌≡◌
+
+map_append : {A B : Type 0}
+  (f : A → B) (xs ys : List A)
+  → map f (xs ++ ys) ≡ map f xs ++ map f ys
+map_append f [] ys = refl
+map_append {A} {B} f (x ∷ xs) ys =
+  ap {B = List B} (λ zs. f x ∷ zs)
+    (map_append f xs ys)

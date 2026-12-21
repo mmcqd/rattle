@@ -1,4 +1,6 @@
-# Proving the torus loops commute in AnTT for VS Code
+# AnTT for VS Code
+
+## Proving the torus loops commute
 
 I want to show that going east then north around the torus gives the same path as going north then east. Both routes slide onto the same diagonal.
 
@@ -17,8 +19,7 @@ I use **+ hcom** to compose from `k = 1` to `k = 0`. In **Net**, the starting fa
 
 Read the rightmost edge. At `k = 0` we need `north_first i`. That rules out `slide₁ k i`, which gives `east_first i` there. We can see why `slide₂` belongs on the right while the left hole still blocks the check.
 
-<details>
-<summary><strong>Follow the right hole through three edits</strong></summary>
+### Follow the right hole through three edits
 
 **1. Try `slide₁ k i` on the right.** The left hole is still open, so AnTT can only check part of the term.
 
@@ -32,10 +33,7 @@ Read the rightmost edge. At `k = 0` we need `north_first i`. That rules out `sli
 
 ![AnTT accepts slide₂ k i. The face connects north_first i to diagonal i.](screenshots/right-slide.png)
 
-</details>
-
-<details>
-<summary><strong>See how a pair inherits the boundary of a cube</strong></summary>
+## See how a pair inherits the boundary of a cube
 
 In the round trip for `T² ≃ S¹ × S¹`, **Refine** splits a pair into two holes of type `S¹`. On the highlighted face, `j = 1`, the pair must be `(loop i, base)`. The first hole inherits `loop i` and the second inherits `base`.
 
@@ -45,11 +43,18 @@ Click that face to **slice at `j = 1`**. AnTT recomputes its four edges. The lon
 
 <p align="center"><img width="470" alt="After slicing, the top and bottom edges of the square are loop i and the left and right edges are base." src="screenshots/slice.png"></p>
 
-</details>
+## List induction in the InfoView
 
-### Try it in VS Code
+We want to prove that `map` distributes over list append. In the `x ∷ xs` case, both sides start with `f x`. Once `ap` accounts for that shared head, the InfoView shows the same goal for the tail `xs`.
+
+![The map_append induction step in VS Code. The InfoView shows the expected equality for xs, six local bindings, and split buttons for xs and ys.](screenshots/infoview.png)
+
+Enter `map_append f xs ys` in the hole and choose **Refine** to finish the proof.
+
+## Try it in VS Code
 
 [Set up the extension](https://github.com/mmcqd/rattle/blob/27e5786e6d4ac2db1149348dc5baea6801ce8bad/antt/editors/vscode/README.md#try-it) from [PR #3](https://github.com/mmcqd/rattle/pull/3) and unpack [the example project](https://github.com/mmcqd/rattle/archive/refs/heads/media/antt-vscode.zip) inside `antt/`, next to `lib/`.
 
 - In [Loops.antt](src/Loops.antt#L25-L31), replace the whole `hcom` after `λ j i.` with `{! diagonal i !}`. Choose **+ hcom**, then **1 → 0**. Fill both `i` sides with `point`, using **Refine** to commit each term. Open **Net**.
 - In [Torus.antt](src/Torus.antt#L27-L39), replace the pair after `λ k.` on line 31 with `{!  !}`. Choose **Refine**, then click the top face of the cube.
+- In [Lists.antt](src/Lists.antt#L4-L10), replace `(map_append f xs ys)` on line 10 with `{!  !}` to inspect the induction step.
