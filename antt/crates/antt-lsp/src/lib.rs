@@ -31,7 +31,7 @@ pub mod server;
 
 pub use framing::{read_message, write_message};
 pub use position::LineIndex;
-pub use server::{Server, run};
+pub use server::{Context, DocView, Extension, RpcError, Server, run, run_coalescing, run_with};
 
 #[cfg(test)]
 mod tests;

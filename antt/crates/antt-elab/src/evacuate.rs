@@ -924,7 +924,8 @@ each_plain_variant!(crate::elab::InfoKind {
     Computed,
     NormalForm,
     NormalFormButForProofs,
-    NoNormalForm
+    NoNormalForm,
+    SlicedFace
 });
 each_plain_variant!(crate::elab::LevelKind {
     Term,

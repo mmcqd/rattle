@@ -632,6 +632,11 @@ const HARMLESS: &[(&str, &str, &str)] = &[
     ),
     (
         "Shared",
+        "slice_hole",
+        "an option of the session, and a group of which types are recorded leaves no record",
+    ),
+    (
+        "Shared",
         "heads",
         "an option of the session, which goes by a definition's name: whether it is on is in a record's key",
     ),

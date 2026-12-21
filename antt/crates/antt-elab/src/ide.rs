@@ -45,6 +45,8 @@ use crate::token::{Rw, TokIx, TokKind, Tokens};
 pub struct Surface {
     /// the options of every analysis
     options: session::CheckOptions,
+    /// interior-mutable override for [`session::CheckOptions::implicits_shown`]
+    implicits: std::cell::Cell<bool>,
     /// [`Surface::with_resolver`]; `None`: project files say
     resolver: Option<Box<ResolverFor>>,
     /// [`Surface::with_enablers`]; `None`: `antt`'s words, or under a resolver those that name no flag and no file
@@ -100,6 +102,7 @@ impl Surface {
             places: None,
             computed_types: false,
             normal_form_of: None,
+            slice_hole: None,
             folds: options.folds,
             implicits_shown: options.implicits_shown,
             no_advice: false,
@@ -120,8 +123,10 @@ impl Surface {
             keeps_records: options.keeps_records,
             keeps_files: |_| true,
         };
+        let implicits = std::cell::Cell::new(options.implicits_shown);
         Surface {
             options,
+            implicits,
             resolver: None,
             enablers: None,
             keeps: false,
@@ -237,6 +242,17 @@ impl Surface {
     /// Whether later answers show implicit arguments ([`session::CheckOptions::implicits_shown`]).
     pub fn show_implicits(&mut self, yes: bool) {
         self.options.implicits_shown = yes;
+        self.implicits.set(yes);
+    }
+
+    /// Sets whether later answers show implicit arguments through a shared reference.
+    pub fn set_show_implicits(&self, yes: bool) {
+        self.implicits.set(yes);
+    }
+
+    /// Whether later answers show implicit arguments.
+    pub fn implicits_shown(&self) -> bool {
+        self.implicits.get()
     }
 
     /// Checks `text` with `edit` made, as an analysis does. `Err`: what the edit wrote does not parse, or the check could not start or finish.
@@ -323,10 +339,12 @@ impl Surface {
 
     /// [`FrontEnd::analyze`] with its own type, which has [`SurfaceAnalysis::goals`].
     pub fn analysis(&self, path: &str, text: &str) -> SurfaceAnalysis {
+        let mut opts = self.options.clone();
+        opts.implicits_shown = self.implicits.get();
         analyze_in(
             std::path::Path::new(path),
             text,
-            self.options.clone(),
+            opts,
             (self.resolver.as_deref(), self.held.as_deref()),
             (
                 self.enablers.as_ref(),
@@ -373,7 +391,8 @@ impl FrontEnd for Surface {
             (self.resolver.as_deref(), self.held.as_deref()),
         );
         let how = (self.enablers.as_ref(), self.keeps, at);
-        let opts = self.options.clone();
+        let mut opts = self.options.clone();
+        opts.implicits_shown = self.implicits.get();
         Box::new(analyze_in(path.as_ref(), text, opts, resolver, how))
     }
     fn format(&self, path: &str, text: &str) -> Result<Option<String>, String> {
@@ -468,6 +487,8 @@ pub struct SurfaceAnalysis {
     /// each hole's span with its goals (several when it was elaborated in several branches of a
     /// disjunction and reads differently in each), sorted by (start, end): what hovering the hole shows
     goals: Vec<(Span, Vec<crate::report::Goal>)>,
+    /// semantic metadata of `hcom`/`com` expressions in the analyzed declarations, sorted by span
+    hcoms: Vec<crate::report::HcomInfo>,
     /// [`smallest_nodes`] of `goals`, made at the first question
     smallest_goal: Stretches,
     /// the caller's own bound on a type's text, if it set one ([`crate::report::WholeTypes::limit`])
@@ -995,6 +1016,7 @@ fn analyze_in(
     let not_accepted = crate::report::axioms_not_accepted_in(&checked);
     let session::Checked {
         info,
+        hcoms,
         decls,
         stopped,
         modules,
@@ -1504,6 +1526,15 @@ fn analyze_in(
             computed.push((i.span, i.ty));
             continue;
         }
+        if matches!(
+            i.kind,
+            crate::elab::InfoKind::NormalForm
+                | crate::elab::InfoKind::NormalFormButForProofs
+                | crate::elab::InfoKind::NoNormalForm
+                | crate::elab::InfoKind::SlicedFace
+        ) {
+            continue;
+        }
         let whole = i.ty.strip_suffix(antt_text::print::CUT_MARKER);
         let printed = Printed {
             cut: i.cut.map(cut_by),
@@ -1852,6 +1883,7 @@ fn analyze_in(
         diagnostics,
         refused,
         goals: goal_hovers.into_sorted().collect(),
+        hcoms,
         smallest_goal: Default::default(),
         type_limit: whole_types.and_then(|whole| whole.limit),
         caught,
@@ -1903,6 +1935,7 @@ impl SurfaceAnalysis {
             }],
             refused: Some(message),
             goals: Vec::new(),
+            hcoms: Vec::new(),
             smallest_goal: Default::default(),
             type_limit: None,
             caught: Vec::new(),
@@ -2348,6 +2381,11 @@ impl SurfaceAnalysis {
         self.goals.iter().flat_map(|(_, goals)| goals)
     }
 
+    /// Semantic metadata of `hcom`/`com` expressions in the analyzed declarations.
+    pub fn hcoms(&self) -> &[crate::report::HcomInfo] {
+        &self.hcoms
+    }
+
     /// The computed form of `ty`, a type that a hover with the span `at` shows, if it reads otherwise. Only under [`Surface::types_within`].
     pub fn computed_type(&self, at: antt_ide::Span, ty: &str) -> Option<&str> {
         (self.computed.iter())
@@ -2706,6 +2744,9 @@ impl Analysis for SurfaceAnalysis {
     }
     fn is_long_again(&self, asked: bool) -> bool {
         self.long[usize::from(asked)]
+    }
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
     fn changed_files(&mut self) -> Vec<antt_ide::ReadFile> {
         let read = Vec::from_iter(self.read.iter().filter(|(source, _)| source.changed()));

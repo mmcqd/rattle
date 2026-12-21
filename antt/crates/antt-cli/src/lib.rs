@@ -5189,18 +5189,38 @@ fn lsp(registry: NativeRegistry, kernel: Option<kernel::Given>) -> ExitCode {
         // the server's threads for checking documents, made once for the editor session; this
         // thread's stack budget, so a document too deep for it is a diagnostic, not a dead server
         let core = core_text(antt_text::Pool::default_parallel(), stack, kernel);
+        struct TempDirGuard(std::path::PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        // When the build has no persistent cache id (e.g. platforms without an ELF build ID such
+        // as macOS), use a session-scoped temp cache so `Held` can reuse checked imports across
+        // edits, and always remove it on drop/unwind.
+        let mut _temp_cache: Option<TempDirGuard> = None;
+        let cache = if antt_elab::artifact::build_is_identified() {
+            cache_opt(false, None)
+        } else {
+            let dir = std::env::temp_dir().join(format!("antt-lsp-cache-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).ok().map(|()| {
+                let threads = jobs_or_default(None).saturating_sub(1);
+                _temp_cache = Some(TempDirGuard(dir.clone()));
+                antt_elab::session::Cache { dir, threads }
+            })
+        };
         // (no extension of its own, and the registry: each document's project file says which are enabled for it)
         let surface = antt_elab::ide::Surface::on_stack(stack)
             .past_holes()
-            .with_cache(cache_opt(false, None))
+            .keeping_the_session()
+            .with_cache(cache)
             .holding(antt_elab::session::Held::new(true).into())
             .with_natives(NativeSet::none_of(registry))
             .with_kernel(kernel);
         let front_ends = front_ends(&core, &surface);
-        let stdin = std::io::stdin();
-        let mut input = stdin.lock();
+        let mut ext = lsp::SurfaceExtension::new(&surface);
         let mut output = std::io::stdout().lock();
-        match antt_lsp::run(&mut input, &mut output, &front_ends) {
+        match antt_lsp::run_coalescing(std::io::stdin(), &mut output, &front_ends, Some(&mut ext)) {
             Ok(true) => ExitCode::SUCCESS,
             // the protocol: exit without a prior shutdown is exit code 1
             Ok(false) => ExitCode::from(1),
@@ -5846,6 +5866,7 @@ fn take_flags(
     })
 }
 
+mod lsp;
 mod progress;
 mod sweep;
 

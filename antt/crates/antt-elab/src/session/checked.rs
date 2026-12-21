@@ -14,6 +14,8 @@ pub struct Checked {
     /// left them (none for one whose elaboration did not end), in source order: what
     /// [`crate::fillings`] prints from; empty except in [`crate::fillings`]'s own sessions
     pub filled: Vec<Filled>,
+    /// semantic metadata of `hcom`/`com` sites in the file, for the editor
+    pub hcoms: Vec<crate::report::HcomInfo>,
     /// per declaration group of the FILE that passed scope checking, in order: its key and what
     /// it read of other declarations (crate::incr) — the input of per-declaration reuse; empty
     /// unless a cache directory is in use

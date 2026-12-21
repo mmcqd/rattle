@@ -233,6 +233,7 @@ impl<'h> El<'_, 'h> {
         (r, s_end, cap): (Val, Val, Val),
         (outer_faces, group): (u32, Option<u32>),
         mut goal: Goal,
+        tube_faces: &mut Vec<Val>,
     ) -> Res<Vec<[Tm; 2]>> {
         let mut pieces = Vec::new();
         let (repeated, j) = (former == Former::Hcom, Val::dim(cx.depth()));
@@ -244,6 +245,9 @@ impl<'h> El<'_, 'h> {
         };
         for (idx, tube) in self.tree[tubes].iter().enumerate() {
             let (phi, at) = (self.cof(cx, tube.cof, tube.at)?, self.tree.at(tube.body));
+            if self.mode.hovers && self.carries() {
+                tube_faces.push(phi.val);
+            }
             let (inner, _) = self.bind(cx, Called::Var(tube.dim), Val::INTERVAL);
             let ty = move |el: &mut El, s| el.on_at(line, j, s);
             goal.faces = match group {
@@ -351,11 +355,67 @@ impl<'h> El<'_, 'h> {
         (Some(g), f)
     }
 
+    /// Records semantic `hcom`/`com` structure (spans, tube faces, outer carried boundary) for the IDE.
+    fn record_hcom_site(
+        &mut self,
+        cx: Cx,
+        place: antt_tree::Place,
+        (from, to, cap): (antt_tree::Place, antt_tree::Place, antt_tree::Place),
+        (ty, outer_faces): (Val, u32),
+        tubes: List<Tube>,
+        tube_faces: Vec<Val>,
+    ) {
+        if !self.mode.hovers || !self.group_holds(crate::text::HOLE) {
+            return;
+        }
+        let tube_specs: Vec<(Val, Option<antt_tree::Name>, antt_tree::Place)> = self.tree[tubes]
+            .iter()
+            .zip(tube_faces)
+            .map(|(tube, phi)| {
+                let dim_name = self.tree[tube.dim].name;
+                let binder = (self.tree.name(dim_name) != "_").then_some(dim_name);
+                (phi, binder, self.tree.at(tube.body))
+            })
+            .collect();
+        self.tell_later(move |el, made| {
+            let (mut ty, mut faces) = (el.m.open(ty), outer_faces);
+            while let View::Sub(base, phi, u) = el.m.view(ty) {
+                faces = el.carry(faces, Carried::Out);
+                faces = el.carry(faces, Carried::Face(phi, u));
+                ty = el.m.open(base);
+            }
+            let mut boundary = Vec::new();
+            for [phi, v, _] in el.carried_for_holes(faces) {
+                for s in el.branches(phi) {
+                    let ty_s = el.m.subst(ty, s);
+                    let v_s = el.m.subst(v, s);
+                    let clause = el.m.clause(s);
+                    boundary.push((el.show(cx, clause), el.show_at(cx, v_s, ty_s)));
+                }
+            }
+            let tubes = tube_specs
+                .into_iter()
+                .map(|(phi, binder, body)| (el.show(cx, phi), binder, body))
+                .collect();
+            let ty_shown = el.show(cx, ty);
+            made.hcoms.push(antt_tree::made::HcomSite {
+                place,
+                from,
+                to,
+                cap,
+                ty: ty_shown,
+                tubes,
+                boundary,
+            });
+        });
+    }
+
     /// `hcom` against a type (s4 §4.8).
     fn hcom(&mut self, cx: Cx, e: TmId, goal: Goal) -> Res<Out> {
         let Text::Hcom { r, s, cap, tubes } = self.tree[e] else {
             unreachable!()
         };
+        let (r_at, s_at, cap_at) = (self.tree.at(r), self.tree.at(s), self.tree.at(cap));
         let (r, s) = (self.dim(cx, r)?, self.dim(cx, s)?);
         if self.m.is_pretype(cx.depth(), goal.ty) {
             let expected = self.show(cx, goal.ty);
@@ -376,6 +436,7 @@ impl<'h> El<'_, 'h> {
             faces: 0,
             ..goal
         };
+        let mut tube_faces = Vec::new();
         let rows = self.tubes(
             cx,
             (Former::Hcom, tubes),
@@ -383,7 +444,16 @@ impl<'h> El<'_, 'h> {
             (r.val, s.val, cap.val),
             (outer_faces, group),
             tube_goal,
+            &mut tube_faces,
         )?;
+        self.record_hcom_site(
+            cx,
+            self.tree.at(e),
+            (r_at, s_at, cap_at),
+            (goal.ty, outer_faces),
+            tubes,
+            tube_faces,
+        );
         let a = self.quote(cx, goal.ty);
         Ok(Out::term(self.composition(
             [r.tm, s.tm, a, cap.tm],
@@ -420,6 +490,7 @@ impl<'h> El<'_, 'h> {
         else {
             unreachable!()
         };
+        let (r_at, s_at, cap_at) = (self.tree.at(r), self.tree.at(s), self.tree.at(cap));
         let ([r, s, a], _) = self.line_of(cx, [r, s, line], dim, |line_is, ty| {
             ExpectedType::LineOfAComInNoUniverse { line_is, ty }
         })?;
@@ -444,6 +515,7 @@ impl<'h> El<'_, 'h> {
             want: !tubes.is_empty(),
             ..Goal::part(start)
         };
+        let mut tube_faces = Vec::new();
         let mut rows = self.tubes(
             cx,
             (Former::Com, tubes),
@@ -451,7 +523,16 @@ impl<'h> El<'_, 'h> {
             (r.val, s.val, cap.val),
             (outer_faces, group),
             tube_goal,
+            &mut tube_faces,
         )?;
+        self.record_hcom_site(
+            cx,
+            self.tree.at(e),
+            (r_at, s_at, cap_at),
+            (goal.map_or(end, |g| g.ty), outer_faces),
+            tubes,
+            tube_faces,
+        );
         let (here, tube) = (cx.k, self.m.assume(cx.k, Val::INTERVAL).0);
         let to = self.m.weaken(At { tm: s.tm, cx: here }, tube);
         let moved = self.m.weaken_under(At { tm: a.tm, cx: here }, 1, tube);

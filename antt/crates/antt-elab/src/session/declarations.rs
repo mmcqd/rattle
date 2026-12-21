@@ -59,13 +59,19 @@ impl Elaborating {
             let defined = crate::ast::Head::global(*defined);
             asked.ast.replace(*openee, crate::ast::Tm::Head(defined));
         }
-        let before = (self.decls.len(), self.info.len(), self.filled.len());
+        let before = (
+            self.decls.len(),
+            self.info.len(),
+            self.filled.len(),
+            self.hcoms.len(),
+        );
         _ = self.admit_group(tk, scope, &asked, declared);
         let errors = self.decls.drain(before.0..).flat_map(|d| d.errors);
         let limits: Vec<Limit> = errors.filter_map(|e| e.limit).collect();
         limits.into_iter().for_each(|limit| self.feels(limit));
         self.info.truncate(before.1);
         self.filled.truncate(before.2);
+        self.hcoms.truncate(before.3);
         self.open_refused = false;
     }
 

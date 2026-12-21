@@ -132,6 +132,7 @@ impl<T: crate::evacuate::Handles> crate::evacuate::Handles for Built<T> {
             waiting: _,
             info,
             filled,
+            hcoms: _,
             // (keys, which keep nothing alive: `rekey`)
             spans: _,
             auxiliary,
@@ -160,6 +161,7 @@ impl<T: crate::evacuate::Handles> crate::evacuate::Handles for Built<T> {
             waiting: _,
             info,
             filled,
+            hcoms: _,
             spans,
             auxiliary,
         } = self;
@@ -417,6 +419,7 @@ fn limit_built<T>(
             waiting: Vec::new(),
             info: Vec::new(),
             filled: Vec::new(),
+            hcoms: Vec::new(),
             spans: Default::default(),
             auxiliary: Vec::new(),
         }
@@ -619,6 +622,7 @@ fn limit_built<T>(
         waiting: Vec::new(),
         info: Vec::new(),
         filled: Vec::new(),
+        hcoms: Vec::new(),
         spans: Default::default(),
         auxiliary: Vec::new(),
     }
@@ -909,6 +913,7 @@ pub(in crate::session) fn bug_built<T>(
         waiting: Vec::new(),
         info: Vec::new(),
         filled: Vec::new(),
+        hcoms: Vec::new(),
         spans: Default::default(),
         auxiliary: Vec::new(),
     }

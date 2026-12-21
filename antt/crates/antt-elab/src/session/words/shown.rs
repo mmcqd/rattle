@@ -526,12 +526,32 @@ impl TaskCx<'_> {
             .at_place(copier, place)
     }
 
-    /// Puts the answer to [`CheckOptions::normal_form_of`] among `built`'s entries for the editor: one for each of the first readings of the term.
+    /// Puts the answer to [`CheckOptions::normal_form_of`] or [`CheckOptions::slice_hole`] among `built`'s entries for the editor.
     fn compute_the_term_asked<T>(&self, built: &mut Built<T>) {
         const MOST_READINGS: usize = 16;
         let jobs = built.nf_jobs.extract_if(.., |job| job.asked.is_some());
         let jobs = Vec::from_iter(jobs.filter_map(|job| Some((job.asked?.info, job.spec))));
         let seen = crate::elab::seen::Seen::new(self.table, self.globals, self.recorder);
+        if seen.slice_hole().is_some() {
+            let _region = self.globals.terms().scratch();
+            for (info, spec) in jobs {
+                if info.kind != crate::elab::InfoKind::SlicedFace {
+                    continue;
+                }
+                if let Ok((_, ty, cut)) = spec.and_then(|spec| {
+                    self.for_words()
+                        .normal_form_asked(spec, Computing::default())
+                }) {
+                    built.info.push(Info {
+                        kind: crate::elab::InfoKind::SlicedFace,
+                        ty,
+                        cut,
+                        ..info
+                    });
+                }
+            }
+            return;
+        }
         let Some(asked) = seen.normal_form_of() else {
             return;
         };

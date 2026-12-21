@@ -1670,3 +1670,213 @@ fn uris_and_paths() {
     assert_eq!(path_to_uri("/a/b c.antt"), "file:///a/b%20c.antt");
     assert_eq!(uri_to_path(&path_to_uri("/tmp/λ.antt")), "/tmp/λ.antt");
 }
+
+#[test]
+fn extension_survives_a_panic() {
+    use crate::server::{Context, Extension, RpcError};
+    struct PanickingExt;
+    impl Extension for PanickingExt {
+        fn capabilities(&self) -> Value {
+            json!({})
+        }
+        fn handle(
+            &mut self,
+            method: &str,
+            _params: &Value,
+            _ctx: &mut Context<'_, '_>,
+        ) -> Option<Result<(Value, Vec<Value>), RpcError>> {
+            match method {
+                "$/test/boom" => panic!("extension exploded"),
+                "$/test/ping" => Some(Ok((json!({"pong": true}), Vec::new()))),
+                _ => None,
+            }
+        }
+    }
+
+    let mut input = Vec::new();
+    for msg in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "$/test/boom", "params": {}}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "$/test/ping", "params": {}}),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": null}),
+        json!({"jsonrpc": "2.0", "method": "exit", "params": null}),
+    ] {
+        write_message(&mut input, &msg).unwrap();
+    }
+    let mut reader = std::io::Cursor::new(input);
+    let mut output = Vec::new();
+    let mut ext = PanickingExt;
+    let clean = crate::run_with(&mut reader, &mut output, &[&Stub], &mut ext).unwrap();
+    assert!(clean);
+
+    let mut out = std::io::Cursor::new(output);
+    let mut replies = Vec::new();
+    while let Some(body) = read_message(&mut out).unwrap() {
+        replies.push(serde_json::from_slice::<Value>(&body).unwrap());
+    }
+    let boom = replies.iter().find(|r| r["id"] == 2).unwrap();
+    assert_eq!(boom["error"]["code"], -32603);
+    let ping = replies.iter().find(|r| r["id"] == 3).unwrap();
+    assert_eq!(
+        ping["result"],
+        json!({"pong": true}),
+        "extension must still handle requests after a panic: {ping}"
+    );
+}
+
+#[test]
+fn did_change_coalescing_rules_and_end_to_end() {
+    use crate::server::{Inbound, is_superseded_change};
+    use std::collections::VecDeque;
+    use std::io::Read;
+    use std::sync::{Arc, Mutex, mpsc};
+
+    let change = |uri: &str, text: &str| {
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": uri}, "contentChanges": [{"text": text}]}
+        })
+    };
+    let save = |uri: &str| {
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didSave",
+            "params": {"textDocument": {"uri": uri}}
+        })
+    };
+    let close = |uri: &str| {
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didClose",
+            "params": {"textDocument": {"uri": uri}}
+        })
+    };
+    let hover = |id: u64, uri: &str| {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "textDocument/hover",
+            "params": {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 0}}
+        })
+    };
+
+    // Newer didChange for same URI supersedes older one (even across another URI's didChange).
+    let q = VecDeque::from([
+        Inbound::Msg(change("file:///b.antt", "b1")),
+        Inbound::Msg(change("file:///a.antt", "a2")),
+    ]);
+    assert!(is_superseded_change(&change("file:///a.antt", "a1"), &q));
+
+    // A request, didSave, or didClose for the same URI acts as a barrier.
+    let q_req = VecDeque::from([
+        Inbound::Msg(hover(1, "file:///a.antt")),
+        Inbound::Msg(change("file:///a.antt", "a2")),
+    ]);
+    assert!(!is_superseded_change(
+        &change("file:///a.antt", "a1"),
+        &q_req
+    ));
+
+    let q_save = VecDeque::from([
+        Inbound::Msg(save("file:///a.antt")),
+        Inbound::Msg(change("file:///a.antt", "a2")),
+    ]);
+    assert!(!is_superseded_change(
+        &change("file:///a.antt", "a1"),
+        &q_save
+    ));
+
+    let q_close = VecDeque::from([
+        Inbound::Msg(close("file:///a.antt")),
+        Inbound::Msg(change("file:///a.antt", "a2")),
+    ]);
+    assert!(!is_superseded_change(
+        &change("file:///a.antt", "a1"),
+        &q_close
+    ));
+
+    // Deterministic end-to-end test: hold the initial didOpen analysis until the reader thread
+    // has enqueued all 8 rapid didChange messages, then verify only v0 and v8 are analyzed.
+    struct GatedReader {
+        cursor: std::io::Cursor<Vec<u8>>,
+        eof_tx: Option<mpsc::Sender<()>>,
+    }
+    impl Read for GatedReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.cursor.read(buf)?;
+            if n == 0
+                && let Some(tx) = self.eof_tx.take()
+            {
+                let _ = tx.send(());
+            }
+            Ok(n)
+        }
+    }
+
+    struct RecordingFrontEnd {
+        seen: Arc<Mutex<Vec<String>>>,
+        wait_on_v0: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+    impl FrontEnd for RecordingFrontEnd {
+        fn name(&self) -> &str {
+            "recording"
+        }
+        fn handles(&self, path: &str, _text: &str) -> bool {
+            path.ends_with(".antt")
+        }
+        fn analyze(&self, path: &str, text: &str) -> Box<dyn Analysis> {
+            if text == "v0"
+                && let Some(rx) = self.wait_on_v0.lock().unwrap().take()
+            {
+                let _ = rx.recv();
+            }
+            self.seen.lock().unwrap().push(text.to_owned());
+            Stub.analyze(path, text)
+        }
+    }
+
+    let mut wire = Vec::new();
+    write_message(
+        &mut wire,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+    )
+    .unwrap();
+    write_message(
+        &mut wire,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": "file:///t.antt", "text": "v0"}}
+        }),
+    )
+    .unwrap();
+    for k in 1..=8 {
+        write_message(&mut wire, &change("file:///t.antt", &format!("v{k}"))).unwrap();
+    }
+    write_message(
+        &mut wire,
+        &json!({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null}),
+    )
+    .unwrap();
+    write_message(
+        &mut wire,
+        &json!({"jsonrpc": "2.0", "method": "exit", "params": null}),
+    )
+    .unwrap();
+
+    let (eof_tx, eof_rx) = mpsc::channel();
+    let reader = GatedReader {
+        cursor: std::io::Cursor::new(wire),
+        eof_tx: Some(eof_tx),
+    };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let fe = RecordingFrontEnd {
+        seen: Arc::clone(&seen),
+        wait_on_v0: Mutex::new(Some(eof_rx)),
+    };
+    let mut output = Vec::new();
+    let clean = crate::run_coalescing(reader, &mut output, &[&fe], None).unwrap();
+    assert!(clean);
+    assert_eq!(*seen.lock().unwrap(), vec!["v0", "v8"]);
+}

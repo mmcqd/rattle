@@ -1295,6 +1295,20 @@ impl<'a> Elab<'a> {
         };
         let goal = r.goal.clone();
         self.binders_at_holes.push((span, cx.reach()));
+        if showable
+            && let Some(slice) = self.seen.slice_hole().cloned()
+            && slice.hole == span
+            && !slice.pins.is_empty()
+            && !r.boundary.is_empty()
+            && slice_matches_branch(&slice, &r)
+            && !self.nf_jobs.iter().any(|j| {
+                j.asked
+                    .as_ref()
+                    .is_some_and(|a| a.info.kind == crate::elab::InfoKind::SlicedFace)
+            })
+        {
+            self.enqueue_sliced_faces(cx, st, shown_ty, bd, &r, &slice);
+        }
         // its normal form is computed after the task ([`super::NfJob`]): keep what that needs
         // (the type as the display just read it back: once)
         if let Some(gtm) = r.goal_tm {
@@ -2340,5 +2354,204 @@ impl Elab<'_> {
         let t = (self.metas).hole(cx, st, (*ty, &named), span, &cx.but_unnamed_hypotheses());
         self.spans.entry(t).or_insert(span);
         t
+    }
+
+    /// Evaluates the boundary faces of a hole under [`crate::session::SliceAsked`], queuing one
+    /// [`crate::elab::InfoKind::SlicedFace`] job per face whose value changes under the pinned dimensions.
+    fn enqueue_sliced_faces(
+        &mut self,
+        cx: &Cx,
+        st: &mut Reader<'_, '_>,
+        shown_ty: Val,
+        bd: &[PFace],
+        r: &super::Rendered,
+        slice: &crate::session::SliceAsked,
+    ) {
+        use antt_terms::syntax::{Ix, Tm};
+        let n = cx.k.lvl().0;
+        let mut pin_tm: Option<TmId> = None;
+        for (dim_name, is_one) in &slice.pins {
+            let Some(l) = (0..n).rev().find(|&l| {
+                r.names.names.get(l as usize).map(String::as_str) == Some(dim_name.as_str())
+                    && r.names.kinds.get(l as usize) == Some(&crate::elab::LevelKind::Dim)
+            }) else {
+                continue;
+            };
+            let ts = self.terms();
+            let lhs = ts.add(Tm::Var(Ix(n - 1 - l)));
+            let rhs = ts.add(if *is_one { Tm::I1 } else { Tm::I0 });
+            let eq = ts.add(Tm::CofEq(lhs, rhs));
+            pin_tm = Some(match pin_tm {
+                Some(prev) => ts.add(Tm::CofAnd(prev, eq)),
+                None => eq,
+            });
+        }
+        let Some(pin_tm) = pin_tm else {
+            return;
+        };
+        let pin_cof = self.cof_val(cx, st, pin_tm);
+        let clauses = self.on_each_clause(cx, st, bd);
+        let direct_index = clauses.len() == r.boundary.len();
+        for (pos, (c_tm, there, face)) in clauses.into_iter().enumerate() {
+            let boundary_idx = if direct_index {
+                pos
+            } else {
+                let face_str = super::as_written(&self.show_tm(cx, st, c_tm).print());
+                let Some(idx) = r.boundary.iter().position(|f| f.face == face_str) else {
+                    continue;
+                };
+                idx
+            };
+            let pinned_k = match self.branches(&there, st, pin_cof) {
+                super::cubical::Branches::Split(mut bs) if bs.len() == 1 => {
+                    bs.pop().expect("single branch").1
+                }
+                _ => continue,
+            };
+            let v_in = st
+                .in_a_share(|st| st.through_the_numbered(face.val))
+                .unwrap_or(face.val);
+            let under_face = there.assuming(there.k.clone(), c_tm);
+            let pinned_there = under_face.assuming(pinned_k, pin_tm);
+            let val_pinned = pinned_there.k.here(st, v_in);
+            if val_pinned == v_in {
+                continue;
+            }
+            let ty_pinned = pinned_there.k.here(st, shown_ty);
+            let Some(val_tm) =
+                super::read_back_to_show_at(&pinned_there.k, st, ty_pinned, val_pinned, None)
+            else {
+                continue;
+            };
+            let ty_tm = super::read_back_to_show(&pinned_there.k, st, ty_pinned, &[])
+                .unwrap_or_else(|| self.terms().add(Tm::Prf));
+            let pair = {
+                let ts = self.terms();
+                let both = [(ts.name("0"), val_tm), (ts.name("1"), ty_tm)];
+                ts.add(Tm::Rec(ts.fields(&both)))
+            };
+            let spec = pinned_there.job_of_a_goal(st, self, pair, r.names.clone(), true, &r.lets);
+            let mut written = super::WrittenHere::of_a_goal(pinned_there.k.env());
+            written.keep_the_place(&pinned_there);
+            self.places_of_goals.insert(
+                self.nf_jobs.len(),
+                (pinned_there.place_in_a_leaf(), written),
+            );
+            let idx_u32 = boundary_idx as u32;
+            let info = crate::elab::Info {
+                span: Span {
+                    start: idx_u32,
+                    end: idx_u32,
+                },
+                about: crate::elab::About::Place,
+                kind: crate::elab::InfoKind::SlicedFace,
+                ty: String::new(),
+                names: Vec::new(),
+                cut: None,
+                run: Some(self.run_in(&pinned_there, st)),
+            };
+            self.nf_jobs.push(super::NfJob {
+                goal: usize::MAX,
+                spec,
+                record: None,
+                reprint: None,
+                side: None,
+                fields: Vec::new(),
+                lines: Vec::new(),
+                paths: false,
+                asked: Some(crate::elab::TermNoted {
+                    info,
+                    filled_in: false,
+                }),
+            });
+        }
+    }
+
+    /// Records semantic metadata for an `hcom` or `com` site, using the same context and
+    /// boundary printer as [`Self::record_goal`].
+    pub(super) fn record_hcom(
+        &mut self,
+        cx: &Cx,
+        st: &mut Reader<'_, '_>,
+        (span, from, to, cap): (Span, Span, Span, Span),
+        ty: Val,
+        tubes: &[(TmId, Option<String>, Span)],
+        bd: &[PFace],
+    ) {
+        let faces = self.face_terms(cx, st, ty, bd).unwrap_or_default();
+        let r = self.showing_what_is_not_found_again(cx, st, |el, st| {
+            cx.show_goal(st, el, None, &faces, span)
+        });
+        let n = cx.k.lvl().0;
+        let mut dims = Vec::new();
+        for l in 0..n {
+            if r.names.kinds.get(l as usize) == Some(&crate::elab::LevelKind::Dim)
+                && !r.names.unwritable.get(l as usize).copied().unwrap_or(true)
+            {
+                let v = cx.k.value(st, n - 1 - l);
+                let here_v = cx.k.here(st, v);
+                let head = st.head_form(here_v);
+                if matches!(st.m.view(head), Form::Dim(_)) {
+                    let name = &r.names.names[l as usize];
+                    if !dims.iter().any(|d| d == name) {
+                        dims.push(name.clone());
+                    }
+                }
+            }
+        }
+        let tubes = tubes
+            .iter()
+            .map(|(face_tm, binder, body)| crate::report::HcomTubeInfo {
+                face: super::as_written(&self.show_tm(cx, st, *face_tm).print()),
+                binder: binder.clone(),
+                body: *body,
+            })
+            .collect();
+        self.hcoms.push(crate::report::HcomInfo {
+            span,
+            from,
+            to,
+            cap,
+            dims,
+            cofibration: r.cofibration,
+            tubes,
+            boundary: r.boundary,
+        });
+    }
+}
+
+/// Checks whether a rendered goal branch matches the target specified by [`crate::session::SliceAsked`].
+/// Handles both exact cofibrations (`"i = 1"`) and branches merged by `dedup_goals` (`"i = 0 ∨ i = 1"`).
+fn slice_matches_branch(slice: &crate::session::SliceAsked, r: &super::Rendered) -> bool {
+    if slice.cofibration.is_none() && slice.boundary.is_none() {
+        return true;
+    }
+    let cof_ok = match (&slice.cofibration, &r.cofibration) {
+        (None, None) => true,
+        (Some(target), Some(actual)) => {
+            target == actual
+                || target.split(" ∨ ").any(|disjunct| {
+                    let d = disjunct.trim();
+                    let stripped = d
+                        .strip_prefix('(')
+                        .and_then(|s| s.strip_suffix(')'))
+                        .unwrap_or(d);
+                    d == actual || stripped == actual
+                })
+        }
+        _ => false,
+    };
+    if !cof_ok {
+        return false;
+    }
+    match &slice.boundary {
+        None => true,
+        Some(expected) => {
+            expected.len() == r.boundary.len()
+                && expected
+                    .iter()
+                    .zip(&r.boundary)
+                    .all(|(ef, f)| ef == &f.face)
+        }
     }
 }

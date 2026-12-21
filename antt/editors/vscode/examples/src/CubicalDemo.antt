@@ -1,0 +1,71 @@
+-- Interactive demo for vscode-antt using AnTT's `std` library:
+-- Place the cursor inside any {!  !} hole (or press C-c C-l to expand `?` holes)
+-- to inspect its goal, cubical boundary diagram, and Agda-mode actions in the InfoView.
+-- Click any stdlib identifier in the InfoView (e.g. `ℕ`, `≡`, `refl`, `S¹`) to jump to its definition.
+
+from std.Circle use S¹, base, loop
+from std.Nat use ℕ, suc, zero, ◌+◌
+from std.Path use Path, ap, conn, refl, sym, ◌∙◌, ◌≡◌
+
+-- 1. 1D Path boundary: InfoView renders a directed path segment (i = 0 ──▶ i = 1)
+path_demo : (n : ℕ) → n ≡ n
+path_demo n = λ i. {!  !}
+
+-- 2. 2D Square boundary: connection square for a path p : x ≡ y (4 distinct edges).
+--    Replace the outer hcom and its tubes with a hole to try + hcom (C-c C-k).
+conn_demo : {A : Type 0} {x y : A} (p : x ≡ y) (i j : 𝕀)
+  → A [ i = 0 ↦ x | j = 0 ↦ x | i = 1 ↦ p j | j = 1 ↦ p i ]
+conn_demo {x = x} p = λ i j. hcom 0 1 x
+  [ i = 0 ↦ k. x
+  | j = 0 ↦ k. x
+  | i = 1 ↦ k. hcom 0 j x
+      [ k = 0 ↦ m. x
+      | k = 1 ↦ m. (p m)
+      ]
+  | j = 1 ↦ k. hcom 0 i x
+      [ k = 0 ↦ m. x
+      | k = 1 ↦ m. (p m)
+      ]
+  ]
+
+
+-- 3. 3D Cube boundary: rotatable 3D wireframe cube with boundary terms on all 6 faces
+abbrev Cube : {A : Type 0} (a : A) → Type 0
+Cube {A} a =
+  (i : 𝕀) (j : 𝕀) (k : 𝕀) →
+    A [ i = 0 ↦ a | i = 1 ↦ a | j = 0 ↦ a | j = 1 ↦ a | k = 0 ↦ a | k = 1 ↦ a ]
+
+cube_demo : (n : ℕ) → Cube n
+cube_demo n = λ i j k. {! !}
+
+-- 4. 4D hypercube. Select a face in the table to see the corresponding 3D slice.
+abbrev Hypercube : {A : Type 0} (a : A) → Type 0
+Hypercube {A} a =
+  (i : 𝕀) (j : 𝕀) (k : 𝕀) (l : 𝕀) →
+    A [ i = 0 ↦ a | i = 1 ↦ a | j = 0 ↦ a | j = 1 ↦ a | k = 0 ↦ a | k = 1 ↦ a | l = 0 ↦ a | l = 1 ↦ a ]
+
+tesseract_demo : (n : ℕ) → Hypercube n
+tesseract_demo n = λ i j k l. {!  !}
+
+-- 5. To try case splitting (C-c C-c), replace the two clauses with `zero_add_demo n = {!  !}`.
+--    In std.Nat, `◌+◌` recurses on its 2nd arg, so `zero + n ≡ n` splits on `n`.
+zero_add_demo : (n : ℕ) → zero + n ≡ n
+zero_add_demo zero = refl
+zero_add_demo (suc n) = ap suc (zero_add_demo n)
+
+-- 6. After a case split on S¹, inspect the path boundary of the loop clause.
+s1_double : S¹ → S¹
+s1_double base = base
+s1_double (loop i) = {! loop i !}
+
+-- 7. Press C-c C-r to refine the function goal into a lambda.
+refine_demo : ℕ → ℕ
+refine_demo = {!  !}
+
+-- 8. Probe {! e !}: live fit check + Refine (C-c C-r) applies `suc` to a fresh `{!  !}` hole
+probe_fit_demo : (n : ℕ) → ℕ
+probe_fit_demo n = {! suc !}
+
+-- 9. Helper synthesis (C-c C-h): generates a typed signature for `myHelper` above this declaration
+helper_demo : (n m : ℕ) → n + m ≡ m + n
+helper_demo n m = {! myHelper n m !}

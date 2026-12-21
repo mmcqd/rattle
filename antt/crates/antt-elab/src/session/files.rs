@@ -72,6 +72,7 @@ impl Elaborating {
             for_a_print: false,
             whole_types: opts.whole_types.map(crate::elab::HoverRoom::new),
             filled: Vec::new(),
+            hcoms: Vec::new(),
             gather: Gather::Nothing,
             reported: Set::default(),
             kernel_prefix: format!("{module}."),
@@ -170,6 +171,7 @@ pub(super) fn key_prefix_under(opts: &CheckOptions, allow_holes: bool) -> Vec<u8
         types_within: _,
         computed_types: _,
         normal_form_of: _,
+        slice_hole: _,
         limits,
         // the parameter of that name stands for it
         allow_holes: _,

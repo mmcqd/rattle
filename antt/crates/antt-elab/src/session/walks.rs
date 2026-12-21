@@ -843,6 +843,7 @@ pub(super) fn make(
             for_the_editor = admit.note_types.then(|| {
                 Box::new(ForTheEditor {
                     filled: std::mem::take(&mut admit.filled),
+                    hcoms: std::mem::take(&mut admit.hcoms),
                     globs: scoper.globs_read(),
                     names_of_the_header: scoper.names_of_the_header(),
                     resolutions: scoper.finish(),

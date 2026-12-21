@@ -843,6 +843,7 @@ impl Table {
             types_within: self.types_within,
             computed_types: self.computed_types,
             normal_form_of: self.normal_form_of,
+            slice_hole: self.slice_hole.clone(),
             #[cfg(test)]
             no_call_shown: self.no_call_shown,
             prim: self.prim,
@@ -1000,6 +1001,7 @@ impl Table {
     pub(crate) fn is_asked_under(&mut self, opts: &crate::session::CheckOptions) {
         (self.types_within, self.computed_types) = (opts.types_within, opts.computed_types);
         self.normal_form_of = opts.normal_form_of;
+        self.slice_hole = opts.slice_hole.clone();
     }
 
     /// A table for a scope check that elaborates nothing, on another thread. [`Table::reading_is_over`] takes its first id back.

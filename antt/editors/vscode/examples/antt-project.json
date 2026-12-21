@@ -1,0 +1,6 @@
+{
+  "name": "demo",
+  "mounts": {
+    "std": "../../../lib"
+  }
+}

@@ -5779,6 +5779,7 @@ fn recording_never_changes_a_verdict() {
         types_within: None,
         computed_types: false,
         normal_form_of: None,
+        slice_hole: None,
         limits: antt_terms::store::Limits::on(antt_terms::StackBudget::UNLIMITED)
             .with_max_steps(max_steps),
         allow_holes: false,

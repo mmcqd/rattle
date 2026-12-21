@@ -1686,6 +1686,7 @@ impl Elaborating {
             report,
             info: built.info,
             filled: built.filled,
+            hcoms: built.hcoms,
             kernel,
             skeleton,
             determined,
@@ -1709,6 +1710,7 @@ impl Elaborating {
         let (mut built, figs, members) = (ran.told, ran.figs, members_of(group));
         self.info.append(&mut built.info);
         self.filled.append(&mut built.filled);
+        self.hcoms.append(&mut built.hcoms);
         self.table.data_sigs.extend(ran.door.data);
         self.next_unit(true);
         for it in ran.derived {
@@ -1891,6 +1893,7 @@ impl Elaborating {
                 let failed = built.result.as_ref().err().map_or(0, whose);
                 self.info.append(&mut built.info);
                 self.filled.append(&mut built.filled);
+                self.hcoms.append(&mut built.hcoms);
                 // (each member that the kernel took reports what that took)
                 let from = self.decls.len();
                 let of_members = whole.then_some(ran.door.of_members);
@@ -1937,6 +1940,7 @@ impl Elaborating {
                 let (mut built, item, figs) = (ran.told, names[0].name, ran.figs);
                 self.info.append(&mut built.info);
                 self.filled.append(&mut built.filled);
+                self.hcoms.append(&mut built.hcoms);
                 self.open_refused = false;
                 match built.result {
                     Err(e) => {
@@ -1963,6 +1967,7 @@ impl Elaborating {
                 let (mut built, figs) = (ran.told, ran.figs);
                 self.info.append(&mut built.info);
                 self.filled.append(&mut built.filled);
+                self.hcoms.append(&mut built.hcoms);
                 let names = Vec::from_iter(members.iter().map(|m| m.declared_names()[0]));
                 let lies_in = |e: &ElabError| {
                     (names.iter().rev().copied()).find(|d| tk.span(*d).start <= e.span.start)

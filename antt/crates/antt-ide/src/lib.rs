@@ -394,6 +394,10 @@ pub trait Analysis {
     fn is_long_again(&self, _asked: bool) -> bool {
         false
     }
+    /// Downcast hook for language-specific server extensions without coupling `antt-ide` or `antt-lsp` to a front end.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
 }
 
 /// A check of the front end's own failed while it analyzed a file: a panic, which it caught, and went on ([`Analysis::caught`]).

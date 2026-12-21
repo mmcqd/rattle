@@ -106,6 +106,7 @@ pub(super) fn of_the_text(all: &CheckOptions, its: CheckOptions) -> CheckOptions
         types_within: its.types_within,
         computed_types: its.computed_types,
         normal_form_of: its.normal_form_of,
+        slice_hole: its.slice_hole,
         keeps_records: its.keeps_records,
         ..all.clone()
     }
@@ -121,6 +122,7 @@ fn loads_by(opts: &CheckOptions) -> Option<Vec<u8>> {
         types_within: _,
         computed_types: _,
         normal_form_of: _,
+        slice_hole: _,
         keeps_records: _,
         // in the key's prefix
         folds: _,
