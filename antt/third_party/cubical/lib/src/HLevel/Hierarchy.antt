@@ -4,12 +4,14 @@
 from std.Equiv use
     IsContr, IsContr-prop, IsEquiv-prop, Iso, contr→contr_path, contr→prop, equiv_to_iso, inv_equiv,
     prop→contr_path, Π_contr, Σ_contr, ◌≃◌
-from std.HLevel use prop→set, Π_prop, Σ_prop, →_prop
+from std.HLevel use prop→set, Π_prop, Σ_prop, →_prop, ⊥_prop
 from std.HProp use IsProp-prop
-from std.Nat use suc, zero, ℕ
+from std.Identity use id_path_id, id_to_path, path_to_id
+from std.Logic use Lift, Lift-prop, inl, inr, ∥∥₁_prop, ◌⊎◌
+from std.Nat use suc, zero, ℕ, ◌+◌
 from std.Path use
-    PathP, ap, from_path_p, fst_path, fun_ext, fun_ext⁻, refl, snd_path, sym, to_path_p,
-    to_path_p-from_path_p, Σ_path, ◌∙◌, ◌≡◌
+    PathP, ap, from_path_p, fst_path, fun_ext, fun_ext⁻, path_j, refl, snd_path, subst,
+    subst_refl, sym, to_path_p, to_path_p-from_path_p, Σ_path, ◌∙◌, ◌≡◌
 from std.Univalence use univalence
 
 -- The general hierarchy (HoTT Book Def. 7.1.1, cubical Agda's isOfHLevel): contractible, then
@@ -159,3 +161,90 @@ unfolding IsOfHLevel
 unfoldable pub path_to_prop_prop {ℓ} : {A B : Type ℓ} → IsProp B → IsProp (A ≡ B)
 unfolding IsOfHLevel
 path_to_prop_prop hB = equiv_hlevel 1 (inv_equiv univalence) (Σ_prop (→_prop hB) IsEquiv-prop)
+
+-- Additive lifting `IsOfHLevel k A → IsOfHLevel (n + k) A` (a concrete base level `k`
+-- lifts uniformly to `n + k` for any symbolic `n : ℕ`), base-type instances, `Id`, and `⊎`.
+unfoldable pub set→hlevel_suc2 {ℓ} : (n : ℕ) (A : Type ℓ) → IsSet A → IsOfHLevel (suc (suc n)) A
+unfolding IsOfHLevel
+set→hlevel_suc2 zero A s = s
+set→hlevel_suc2 (suc n) A s = hlevel_suc (suc (suc n)) A (set→hlevel_suc2 n A s)
+
+unfoldable pub hlevel_plus {ℓ} : (k n : ℕ) (A : Type ℓ) → IsOfHLevel k A → IsOfHLevel (n + k) A
+unfolding IsOfHLevel
+hlevel_plus zero n A c = contr→hlevel n A c
+hlevel_plus (suc zero) n A p = prop→hlevel_suc n A p
+hlevel_plus (suc (suc k)) n A h = λ x y. hlevel_plus (suc k) n (x ≡ y) (h x y)
+
+unfoldable pub Unit_hlevel {ℓ} : (n : ℕ) → IsOfHLevel n (Unit {ℓ})
+Unit_hlevel n = contr→hlevel n (Unit {ℓ}) (tt, λ _. refl)
+
+unfoldable pub ⊥_hlevel : (n : ℕ) → IsOfHLevel (suc n) ⊥
+⊥_hlevel n = prop→hlevel_suc n ⊥ ⊥_prop
+
+unfoldable pub ∥∥₁_hlevel {ℓ} : (n : ℕ) (A : Type ℓ) → IsOfHLevel (suc n) ∥ A ∥₁
+∥∥₁_hlevel n A = prop→hlevel_suc n ∥ A ∥₁ ∥∥₁_prop
+
+unfoldable pub Id-hlevel' {ℓ} :
+    (n : ℕ) (A : Type ℓ) → IsOfHLevel (suc n) A → (x y : A) → IsOfHLevel n (Id A x y)
+Id-hlevel' n A h x y =
+    retract_hlevel n {A = Id A x y} {B = x ≡ y} id_to_path path_to_id id_path_id (path_hlevel' n A h x y)
+
+unfoldable pub ⊎_hlevel {ℓ ℓ'} : (n : ℕ) {A : Type ℓ} {B : Type ℓ'}
+    → IsOfHLevel (suc (suc n)) A
+    → IsOfHLevel (suc (suc n)) B
+    → IsOfHLevel (suc (suc n)) (A ⊎ B)
+unfolding IsOfHLevel
+⊎_hlevel n {A = A} {B = B} hA hB x y =
+    retract_hlevel (suc n) {A = x ≡ y} {B = code x y} (encode x y) (decode x y) (decode-encode x y)
+      (code_hlevel x y)
+  where
+    code : A ⊎ B → A ⊎ B → Type (ℓ ⊔ ℓ')
+    code (inl a) (inl a') = Lift {ℓ, ℓ'} (a ≡ a')
+    code (inl a) (inr b) = Lift ⊥
+    code (inr b) (inl a) = Lift ⊥
+    code (inr b) (inr b') = Lift {ℓ', ℓ} (b ≡ b')
+
+    encode_refl : (z : A ⊎ B) → code z z
+    encode_refl (inl a) = record { lower = refl }
+    encode_refl (inr b) = record { lower = refl }
+
+    encode : (u v : A ⊎ B) → u ≡ v → code u v
+    encode u v p = subst (code u) p (encode_refl u)
+
+    decode : (u v : A ⊎ B) → code u v → u ≡ v
+    decode (inl a) (inl a') c = ap {B = A ⊎ B} inl c.lower
+    decode (inl a) (inr b) c = absurd c.lower
+    decode (inr b) (inl a) c = absurd c.lower
+    decode (inr b) (inr b') c = ap {B = A ⊎ B} inr c.lower
+
+    decode-encode : (u v : A ⊎ B) (p : u ≡ v) → decode u v (encode u v p) ≡ p
+    decode-encode u v p = path_j (λ v p. decode u v (encode u v p) ≡ p) (go u) p
+      where
+        go : (z : A ⊎ B) → decode z z (encode z z refl) ≡ refl
+        go (inl a) =
+            ap (decode (inl a) (inl a)) (subst_refl (code (inl a)) {x = inl a} (encode_refl (inl a)))
+        go (inr b) =
+            ap (decode (inr b) (inr b)) (subst_refl (code (inr b)) {x = inr b} (encode_refl (inr b)))
+
+    code_hlevel : (u v : A ⊎ B) → IsOfHLevel (suc n) (code u v)
+    code_hlevel (inl a) (inl a') =
+        retract_hlevel (suc n) {A = Lift {ℓ, ℓ'} (a ≡ a')} {B = a ≡ a'} (λ r. r.lower)
+          (λ p. record { lower = p }) (λ _. refl) (hA a a')
+    code_hlevel (inl a) (inr b) = prop→hlevel_suc n (Lift ⊥) (Lift-prop ⊥_prop)
+    code_hlevel (inr b) (inl a) = prop→hlevel_suc n (Lift ⊥) (Lift-prop ⊥_prop)
+    code_hlevel (inr b) (inr b') =
+        retract_hlevel (suc n) {A = Lift {ℓ', ℓ} (b ≡ b')} {B = b ≡ b'} (λ r. r.lower)
+          (λ p. record { lower = p }) (λ _. refl) (hB b b')
+
+-- Same-universe retract specialization so `hlevel`'s record/sum retract decomposition applies to `IsOfHLevel`.
+unfoldable pub retract_hlevel_eq {ℓ} : (n : ℕ) {A B : Type ℓ} (s : A → B) (r : B → A)
+    → ((x : A) → r (s x) ≡ x)
+    → IsOfHLevel n B
+    → IsOfHLevel n A
+retract_hlevel_eq n = retract_hlevel n
+
+pub ruleset hlevels = (
+    Π_hlevel, Σ_hlevel, retract_hlevel_eq, PathP-hlevel', path_hlevel', Id-hlevel',
+    hlevel_suc, hlevel_plus, set→hlevel_suc2, prop→hlevel_suc, contr→hlevel,
+    Unit_hlevel, ⊥_hlevel, ∥∥₁_hlevel, ⊎_hlevel, IsOfHLevel-prop
+)

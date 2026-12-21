@@ -9,7 +9,6 @@ use reals.Rational.Frac
 use reals.Rational.Rat
 from reals.Rational.Rat use computes, is_zero, nonpos, reduced, ℚ, 𝟘, 𝟙, ◌//◌
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
-from std.HLevel use ¬_prop, Σ_prop_path
 from std.HProp use h_prop_ext
 from std.List use List, [], ◌∷◌
 from std.Quot use ind
@@ -114,8 +113,7 @@ Empty = (A : Type 0) × ¬ A
 
 pub Empty-prop : IsProp Empty
 Empty-prop (A, a) (B, b) =
-    Σ_prop_path (λ X. ¬_prop)
-      (h_prop_ext (λ x y. absurd (a x)) (λ x y. absurd (b x)) (λ x. absurd (a x)) λ x. absurd (b x))
+    ext (h_prop_ext (λ x y. absurd (a x)) (λ x y. absurd (b x)) (λ x. absurd (a x)) λ x. absurd (b x))
 
 -- All empty types are equal, so this one may read the fraction that represents a coefficient.
 unfoldable pub differ_by : Poly → (Shown → Shown) → Empty

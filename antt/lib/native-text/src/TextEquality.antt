@@ -12,9 +12,9 @@ use Prim.Native.String.append
 use Prim.Native.String.compare
 use Prim.Native.String.slice
 from std.Bool use false≢true, true
-from std.HLevel use Unit-prop, is_prop→PathP, ⊥_prop
+from std.HLevel use Unit-prop, ⊥_prop
 from std.Logic use ◌↔◌, ◌⊎◌
-from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from std.Path use PathP, ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 from text.Text use is_eq, starts_with, ◌==◌
 from text.TextBridge use IsPrefix
 from text.TextPositions use eq_refl, starts_with_of_prefix
@@ -63,7 +63,8 @@ IsScalar-iff n = scalar_iff n 0xd800 0xdfff 0x110000
 -- two characters with one number are equal
 pub Char-path : (c d : Char) → code c ≡ code d → c ≡ d
 Char-path (char m p) (char n q) h =
-    λ i. char (h i) (is_prop→PathP (λ j. IsScalar (h j)) (λ j. IsScalar-prop (h j)) p q i)
+    let r : PathP (λ j. IsScalar (h j)) p q = ext by IsScalar-prop in
+    λ i. char (h i) (r i)
 
 -- ------------------------------------------------------------------ texts
 

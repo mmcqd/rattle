@@ -28,7 +28,7 @@ from reals.Solver.Linear use lin, multiple, of_≡, over, ◌&◌, ◌✕◌
 use reals.Solver.Order
 from reals.Solver.Poly use alike, follows, var
 from reals.Solver.Ring use ring
-from std.HLevel use ×_prop, Π_prop, Σ_prop_path, ⊥_prop
+from std.HLevel use ×_prop, ⊥_prop
 from std.List use [], ◌∷◌
 from std.Logic use inl, inr, ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop, ◌⊎◌
 from std.Path use ap, subst, subst⁻¹, ◌∙◌, ◌≡◌
@@ -403,7 +403,4 @@ mod _ {R : Type ℓ} ⦃𝓕 : OrderedField R⦄ ⦃𝓐 : Archimedean R⦄ ⦃�
           ≤_of_not-lt _ _ λ l. ∥∥₁_elim (s.1 m' l) ⊥_prop λ x. not-lt_of_≤ _ _ (s'.0 x.0 x.1) x.2
 
       one : IsProp ((m : R) × IsSupremum a b f m)
-      one s t =
-          Σ_prop_path
-            (λ m. ×_prop (Π_prop λ x. Π_prop λ k. ≤_prop _ _) (Π_prop λ y. Π_prop λ k. ∥∥₁_prop))
-            (≤_antisymm _ _ (least _ _ s.1 t.1) (least _ _ t.1 s.1))
+      one s t = ext by ≤_prop (≤_antisymm _ _ (least _ _ s.1 t.1) (least _ _ t.1 s.1))

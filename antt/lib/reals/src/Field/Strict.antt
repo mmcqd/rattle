@@ -18,9 +18,8 @@ use reals.Rational.RatLaws
 from reals.Solver.Linear use decide, lin, multiple, of_<, of_≡, over, refute, to_≡, ◌&◌, ◌▸◌, ◌✕◌
 use reals.Solver.Order
 from reals.Solver.Poly use follows, var, ◌⊗◌
-from std.HLevel use is_prop→PathP, ×_prop
 from std.Logic use inl, inr, ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop, ◌⊎◌
-from std.Path use ap, subst, subst₂, sym, ◌∙◌, ◌≡◌
+from std.Path use PathP, ap, subst, subst₂, sym, ◌∙◌, ◌≡◌
 mod Strict {ℓ} where
 
 mod _ (R : Type ℓ) ⦃𝓕 : OrderedField R⦄ where
@@ -235,11 +234,10 @@ mod _ {R : Type ℓ} ⦃𝓕 : OrderedField R⦄ where
   pub extend_inside : (a b : R) (h : a ≤ b) (F : (x : R) → In a b x → R) (x : R) (k : In a b x)
       → extend a b h F x ≡ F x k
   unfolding extend
-  extend_inside a b h F x k = λ t.
+  extend_inside a b h F x k =
       let e = clamp_inside a b x k in
-      F (e t) (
-        is_prop→PathP (λ s. In a b (e s)) (λ s. ×_prop (≤_prop _ _) (≤_prop _ _)) (In-clamp a b x h)
-          k t)
+      let p : PathP (λ s. In a b (e s)) (In-clamp a b x h) k = ext by ≤_prop in
+      λ t. F (e t) (p t)
 
   clamp-≤-add : (a b x y d : R) → 𝟘 ≤ d → x ≤ y + d → clamp a b x ≤ clamp a b y + d
   unfolding clamp

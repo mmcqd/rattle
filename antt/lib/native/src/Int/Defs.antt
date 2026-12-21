@@ -9,8 +9,8 @@ use native.Decide as D
 from native.Decide use map_dec, ℕ_discrete
 from native.Nat use ℕ_set
 from std.Bool use Bool, cond
-from std.HLevel use Discrete, Σ_prop_path
-from std.Identity use id_path_id, id_to_path, path_to_id
+from std.HLevel use Discrete
+from std.Identity use id_to_path, path_to_id
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 use std.Quot
@@ -150,22 +150,15 @@ neg_of_nat n = neg (of_nat n)
 abbrev pub View : ℤ → Type 0
 View x = ((n : ℕ) × Id ℤ (of_nat n) x) ⊎ ((n : ℕ) × Id ℤ (neg_succ n) x)
 
-Id-prop : (x y : ℤ) → IsProp (Id ℤ x y)
-Id-prop x y p q =
-    sym (id_path_id p) ∙ ap path_to_id (ℤ_set x y (id_to_path p) (id_to_path q)) ∙ id_path_id q
-
 through : {x y z : ℤ} → Id ℤ x z → Id ℤ y z → (up x ≡ up y) × (down x ≡ down y)
 through p q = let e = id_to_path p ∙ sym (id_to_path q) in (ap up e, ap down e)
 
 pub View-prop : (x : ℤ) → IsProp (View x)
 unfolding up down of_nat neg_succ
-View-prop x (inl (m, p)) (inl (n, q)) =
-    ap inl (Σ_prop_path (λ k. Id-prop (of_nat k) x) {u = (m, p)} {v = (n, q)} (through p q).0)
+View-prop x (inl (m, p)) (inl (n, q)) = ap inl (ext by ℤ_set (through p q).0)
 View-prop x (inl (m, p)) (inr (n, q)) = absurd (omega (through p q))
 View-prop x (inr (m, p)) (inl (n, q)) = absurd (omega (through p q))
-View-prop x (inr (m, p)) (inr (n, q)) =
-    ap inr
-      (Σ_prop_path (λ k. Id-prop (neg_succ k) x) {u = (m, p)} {v = (n, q)} (omega (through p q)))
+View-prop x (inr (m, p)) (inr (n, q)) = ap inr (ext by ℤ_set (omega (through p q)))
 
 -- At `of_nat n` and at `neg_succ n` the identification is `Id.refl`, whatever n is.
 pub view : (x : ℤ) → View x

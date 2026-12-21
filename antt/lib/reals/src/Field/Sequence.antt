@@ -23,7 +23,7 @@ from reals.Solver.Linear use decide, lin, of_<, of_≡, over, refute, square, �
 from reals.Solver.Order use abs_nonneg
 from reals.Solver.Poly use alike, con, follows, var, ⊖, ◌⊕◌
 from reals.Solver.Ring use ring
-from std.HLevel use ×_prop, Σ_prop_path
+from std.HLevel use ×_prop
 from std.Logic use ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop
 from std.Path use subst, ◌≡◌
 mod Sequence {ℓ} where
@@ -249,7 +249,7 @@ mod _ {R : Type ℓ} ⦃𝓕 : OrderedField R⦄ ⦃𝓐 : Archimedean R⦄ wher
 
 mod _ (R : Type ℓ) ⦃𝓕 : OrderedField R⦄ ⦃𝓐 : Archimedean R⦄ where
   pub limit_prop : (s : ℕ → R) → IsProp ((y : R) × Converges s y)
-  limit_prop s (y, c) (z, d) = Σ_prop_path (λ w. hlevel) (Converges-unique s y z c d)
+  limit_prop s (y, c) (z, d) = ext (Converges-unique s y z c d)
 
   pub Complete_prop : IsProp (Complete R)
   Complete_prop = hlevel limit_prop

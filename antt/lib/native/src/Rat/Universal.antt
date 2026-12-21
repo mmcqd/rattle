@@ -14,9 +14,8 @@ from native.Rat.Frac use Frac, frac
 from native.Rat.Num use
     fraction, fraction-diff, fraction-mul_cancel, of_int, of_int-add, of_int-mul, of_int-of_nat,
     of_int_inj
-from std.Algebra.Ring use CommRing, IsUnit, IsUnit-cancel, RingHom, RingHom-ext
+from std.Algebra.Ring use CommRing, IsUnit, IsUnit-cancel, RingHom
 from std.Equiv use IsContr
-from std.HLevel use Σ_prop_path
 from std.Logic use ◌≢◌
 from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
 
@@ -159,5 +158,4 @@ mod _ {ℓ} {R : Type ℓ} (𝓡 : CommRing R) (f : RingHom ℤ_ring 𝓡)
 
   pub field_of_fractions : IsContr ((g : RingHom ℚ_ring 𝓡) × ((n : ℤ) → g.fun (of_int n) ≡ f.fun n))
   unfolding extend_hom
-  field_of_fractions = ((extend_hom, extend-of_int),
-      λ g. Σ_prop_path (λ _. hlevel is_set) (RingHom-ext _ _ (extend_unique g.0 g.1)))
+  field_of_fractions = ((extend_hom, extend-of_int), λ g. ext (extend_unique g.0 g.1))

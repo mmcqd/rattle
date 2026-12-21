@@ -7,7 +7,7 @@
 -- `Equiv` — contractible fibers, no Iso — so that neither std.Equiv nor std.Univalence is needed) — and two h-propositions with logically equivalent carriers are equal (`HProp-ext`: the
 -- IsProp components agree because being a proposition is a proposition, `IsProp-prop`). This is
 -- what makes Mathlib.Data.Set's extensionality (funext + propext in Lean) a lemma.
-from std.HLevel use collapsible→set, prop→set, ¬_prop, Σ_prop_path
+from std.HLevel use collapsible→set, ¬_prop
 from std.Logic use ↔_prop, ◌↔◌
 from std.Path use ap, subst, subst⁻¹, ◌≡◌
 
@@ -20,16 +20,15 @@ HSet = (A : Type ℓ) × IsSet A
 
 -- being a proposition, and being a set, are propositions (HoTT Book Lemma 3.3.5): two witnesses agree pointwise inside a set
 abbrev pub IsProp-prop {ℓ} : {A : Type ℓ} → IsProp (IsProp A)
-IsProp-prop p q = λ i x y. prop→set p x y (p x y) (q x y) i
+IsProp-prop = hlevel
 
 unfoldable pub IsSet-prop {ℓ} : {A : Type ℓ} → IsProp (IsSet A)
-IsSet-prop s t = λ i x y p q. prop→set (s x y) p q (s x y p q) (t x y p q) i
+IsSet-prop = hlevel
 
 mod _ {ℓ} {A B : Type ℓ} (pA : IsProp A) (pB : IsProp B) (f : A → B) (g : B → A) where
   -- logically equivalent propositions are equivalent: over b the fiber of f is inhabited by (g b, _) and is a proposition
   abbrev pub prop_Equiv : Equiv A B
-  prop_Equiv = (f,
-      λ b. ((g b, pB (f (g b)) b), λ fib. Σ_prop_path (λ a. prop→set pB (f a) b) (pA fib.0 (g b))))
+  prop_Equiv = (f, λ b. ((g b, pB (f (g b)) b), λ fib. ext))
 
   -- propositional extensionality (cubical Agda's hPropExt), by univalence: the V type on that equivalence
   abbrev pub h_prop_ext : A ≡ B
@@ -41,7 +40,7 @@ h_not P = (¬ P.0, ¬_prop)
 
 -- two h-propositions with logically equivalent carriers are equal
 abbrev pub HProp-ext {ℓ} : (P Q : HProp {ℓ}) → (P.0 → Q.0) → (Q.0 → P.0) → P ≡ Q
-HProp-ext P Q f g = Σ_prop_path (λ X. IsProp-prop) (h_prop_ext P.1 Q.1 f g)
+HProp-ext P Q f g = ext (h_prop_ext P.1 Q.1 f g)
 
 unfoldable pub HProp-ext_iff {ℓ} : (P Q : HProp {ℓ}) → (P.0 ↔ Q.0) → P ≡ Q
 HProp-ext_iff P Q e = HProp-ext P Q e.0 e.1
