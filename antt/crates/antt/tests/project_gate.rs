@@ -72,6 +72,11 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
         "steps_bound_time_surface_guard.rs",
         "its texts are made for a step limit of their own",
     ),
+    (
+        "docs/nested-pattern-unification/errors",
+        "project_gate.rs, nested_pattern_errors_showcase_checks_every_example",
+        "Errors.antt is a negative diagnostic showcase whose declarations are intentionally unsolved or rejected",
+    ),
 ];
 
 /// The projects that are checked here under a step limit other than the default: the project's folder, the limit, and why.
@@ -282,4 +287,50 @@ fn every_project_is_held_to_something() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+fn nested_pattern_errors_showcase_checks_every_example() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let file = std::fs::canonicalize(
+        root.join("docs/nested-pattern-unification/errors/antt-project.json"),
+    )
+    .expect("errors showcase project file");
+    let project = Project::read(&file).expect("valid project file");
+    let expected = [
+        ("err_partial_record", Status::Unsolved),
+        ("err_partial_lam_record", Status::Unsolved),
+        ("err_unused_binder", Status::Unsolved),
+        ("err_partial_binder", Status::Unsolved),
+        ("err_nested_nonlinear", Status::Unsolved),
+        ("err_captured_outer", Status::Unsolved),
+        ("err_bound_head", Status::Unsolved),
+        ("err_scope_in_pair", Status::Rejected),
+        ("err_scope_in_partial_lam", Status::Rejected),
+        ("err_occurs_in_pair", Status::Rejected),
+    ];
+    antt_terms::with_large_stack(move |stack| {
+        let checked =
+            check_library(&project, 0, CheckOptions::on(stack)).expect("errors showcase loads");
+        assert!(
+            checked.unusable.is_empty(),
+            "unusable: {:?}",
+            checked.unusable
+        );
+        let errors_mod = checked
+            .own_modules()
+            .find(|m| m.name.ends_with("Errors"))
+            .expect("Errors module checked");
+        assert!(
+            errors_mod.stopped.is_none(),
+            "Errors module stopped unexpectedly"
+        );
+        let actual: Vec<_> = errors_mod
+            .decls
+            .iter()
+            .filter(|d| d.name.starts_with("err_"))
+            .map(|d| (d.name.as_str(), d.status))
+            .collect();
+        assert_eq!(actual, expected);
+    });
 }

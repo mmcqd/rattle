@@ -16,8 +16,8 @@ use antt_values::conv::{self, Answer, Conv, Judgment, Said};
 use antt_values::hash::Set;
 use antt_values::view::{Sort, within};
 use antt_values::{
-    At, Binder, BlankId, Cx, Entry, Kind, Level, Machine, Name, Node, Ren, Stop, Tag, Tm, Val,
-    View, Way,
+    At, Binder, BlankId, Cx, Entry, FIELDS, Kind, Level, Machine, Nested, Node, PatternStep, Ren,
+    Stop, Tag, Tm, Val, View, Way,
 };
 
 pub enum Tried {
@@ -48,8 +48,373 @@ impl Inverse {
     }
 
     /// The variable has no place of its own, but it or a field of it stands in the spine.
-    pub fn sees_some_of(&self, m: &Machine, l: u32) -> bool {
-        self.repeated.contains(&l) || (self.ren.fields.iter()).any(|f| projected(m, f.0) == Some(l))
+    pub fn sees_some_of(&self, l: u32) -> bool {
+        self.repeated.contains(&l)
+            || self
+                .ren
+                .nested
+                .as_deref()
+                .is_some_and(|n| n.contains_key(l))
+    }
+}
+
+/// Expected type of a spine entry at destination place `to` (`< own.depth` placed, `>= own.depth` applied).
+fn expected_entry_ty(c: &mut Machine, spine: &Spine, own: Cx, to: u32) -> Val {
+    if to < own.depth {
+        return c.type_of_place(spine.head, to);
+    }
+    let mut left = (to - own.depth) as usize;
+    for &frame in &spine.frames[..spine.applied] {
+        let args = c.parts(frame).from(1);
+        if left < args.len() {
+            if c.kind(frame) == Kind::App {
+                let fn_ty = c.type_of(c.part(frame, 0));
+                if fn_ty != Val::NONE {
+                    return c.along(fn_ty, args.to(left), true);
+                }
+            }
+            return Val::NONE;
+        }
+        left -= args.len();
+    }
+    Val::NONE
+}
+
+/// Invert source levels in `solvable..cod`, under lambda binders in `cod..param`.
+/// The term on the right lives at depth `base` and starts at destination level `place`.
+#[derive(Clone, Copy)]
+struct InvertAt {
+    solvable: u32,
+    cod: u32,
+    param: u32,
+    base: u32,
+    place: u32,
+}
+
+/// Target for nested pattern bindings: top-level `invert` writes directly into `Ren`, while
+/// recursive `App`-argument inversions write into a fresh local `Nested`.
+enum Sink<'a> {
+    Top {
+        ren: &'a mut Ren,
+        own: Cx,
+        repeated: &'a mut Vec<u32>,
+        places: &'a mut Vec<u32>,
+    },
+    Local(&'a mut Nested),
+}
+
+impl Sink<'_> {
+    fn record(
+        &mut self,
+        c: &mut Machine,
+        l: u32,
+        binder: u32,
+        dst: u32,
+        path: &[PatternStep],
+        place: u32,
+        tm: Tm,
+    ) -> Result<(), u8> {
+        let mut local = Vec::new();
+        let (nested, previous, collided) = match self {
+            Sink::Top {
+                ren, own, places, ..
+            } => {
+                if l < ren.prefix {
+                    if c.entry_at(*own, l) != Entry::Var {
+                        return Err(word(Blocked::NotAPattern));
+                    }
+                    lower(c, ren, *own, l);
+                }
+                let previous = ren
+                    .extra
+                    .take_for_binder(l, binder)
+                    .ok_or_else(|| word(Blocked::NotAPattern))?;
+                (ren.nested_mut(), previous, &mut **places)
+            }
+            Sink::Local(nested) => (&mut **nested, None, &mut local),
+        };
+        let root = nested
+            .root(l, binder)
+            .ok_or_else(|| word(Blocked::NotAPattern))?;
+        if let Some(first) = previous {
+            let var = c.out().var(dst - 1 - first);
+            nested.insert(c.terms, root, &[], first, var, collided);
+        }
+        if nested.insert(c.terms, root, path, place, tm, collided) {
+            match self {
+                Sink::Top { repeated, .. } => repeated.push(l),
+                Sink::Local(_) => return Err(word(Blocked::NestedNonLinear)),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Zero-allocation pre-check of an `App`/`Proj` spine's head variable.
+/// Fails immediately (before allocating or computing argument types) if the head is not a
+/// variable in `d.solvable..d.cod`.
+fn check_spine_head(c: &mut Machine, mut cur: Val, d: InvertAt) -> Result<(Val, u32), u8> {
+    let head_l = loop {
+        cur = c.open(cur);
+        match c.view(cur) {
+            View::App(below, _) | View::Proj(below, _) => cur = below,
+            View::Var(l) => break l,
+            view => {
+                if let Some(b) = c.blocker(cur) {
+                    c.note(conv::On::Blank(b));
+                }
+                return Err(word(if matches!(view, View::Star) {
+                    Blocked::NotInvertible
+                } else {
+                    Blocked::NotAPattern
+                }));
+            }
+        }
+    };
+    if head_l < d.solvable {
+        return Err(word(if d.solvable < d.cod {
+            Blocked::CapturedInPattern
+        } else {
+            Blocked::NotAPattern
+        }));
+    }
+    if head_l >= d.cod {
+        return Err(word(if d.cod < d.param {
+            Blocked::BoundHeadInPattern
+        } else {
+            Blocked::NotAPattern
+        }));
+    }
+    Ok((cur, head_l))
+}
+
+/// Kovács & Bocquet nested pattern inversion (WITS 2023).
+/// Inverts `v` (of expected type `ty`, or `Val::NONE`) against `rhs` (a `Tm` at depth `d.base`),
+/// recording partial values for variables in `d.solvable..d.cod` into `sink`.
+fn invert_val(
+    c: &mut Machine,
+    sink: &mut Sink<'_>,
+    stage: Stage,
+    d: InvertAt,
+    v: Val,
+    ty: Val,
+    rhs: Tm,
+) -> Result<(), u8> {
+    c.deeper();
+    let v = as_an_entry(c, v, stage);
+    match c.view(v) {
+        View::Rec(labels, fields) => {
+            if fields.is_empty() {
+                return Ok(());
+            }
+            let ty = if ty != Val::NONE {
+                c.force(ty)
+            } else {
+                Val::NONE
+            };
+            let typed = matches!(c.kind_of(ty), Some(Kind::RecTy | Kind::Record));
+            if !typed
+                && ty != Val::NONE
+                && let Some(b) = c.blocker(ty)
+            {
+                c.note(conv::On::Blank(b));
+            }
+            for (k, field_val) in fields.iter().enumerate() {
+                let label = c.terms.labels(labels)[k];
+                let field_ty = if typed {
+                    c.entry_type(ty, FIELDS, k, |_, j| fields.get(j))
+                } else {
+                    Val::NONE
+                };
+                let field_rhs = c.out().mk(Node::Proj(rhs, label));
+                invert_val(c, sink, stage, d, field_val, field_ty, field_rhs)?;
+            }
+            Ok(())
+        }
+        View::Lam(Binder::Term, _) => {
+            let ty = if ty != Val::NONE {
+                c.force(ty)
+            } else {
+                Val::NONE
+            };
+            let dom = if ty.tag() == Tag::Pi {
+                let dom = c.pi_dom(ty);
+                let dom = c.force(dom);
+                if c.kind_of(dom) == Some(Kind::ProofSort)
+                    || dom == Val::INTERVAL
+                    || dom == Val::COF_SORT
+                {
+                    return Err(word(Blocked::NotAPattern));
+                }
+                dom
+            } else {
+                if ty != Val::NONE
+                    && let Some(b) = c.blocker(ty)
+                {
+                    c.note(conv::On::Blank(b));
+                }
+                Val::NONE
+            };
+            let x = c.fresh_var(d.param, dom);
+            let cod_ty = if ty.tag() == Tag::Pi {
+                c.pi_cod(ty, x)
+            } else {
+                Val::NONE
+            };
+            let body = c.app(v, x);
+            let shifted = c.shift(rhs, 1);
+            let v0 = c.out().var(0);
+            let body_rhs = c.out().mk(Node::App(shifted, &[v0]));
+            let next_d = InvertAt {
+                param: d.param + 1,
+                base: d.base + 1,
+                ..d
+            };
+            invert_val(c, sink, stage, next_d, body, cod_ty, body_rhs)
+        }
+        View::Var(_) | View::App(..) | View::Proj(..) => {
+            let (head_val, head_l) = check_spine_head(c, v, d)?;
+            let mut steps = Vec::new();
+            let mut cur = v;
+            while cur != head_val {
+                cur = c.open(cur);
+                match c.view(cur) {
+                    View::App(below, args) => {
+                        let fn_ty = c.type_of(below);
+                        for k in (0..args.len()).rev() {
+                            let arg = args.get(k);
+                            let arg_entry = as_an_entry(c, arg, stage);
+                            if arg_entry == Val::STAR {
+                                return Err(word(Blocked::NotInvertible));
+                            }
+                            if matches!(c.view(arg_entry), View::Dim(_) | View::CofVar(_)) {
+                                return Err(word(Blocked::NotAPattern));
+                            }
+                            if d.cod == d.param
+                                && !matches!(
+                                    c.view(arg_entry),
+                                    View::Rec(..) | View::Lam(Binder::Term, _)
+                                )
+                            {
+                                if let Some(b) = c.blocker(arg_entry) {
+                                    c.note(conv::On::Blank(b));
+                                }
+                                return Err(word(Blocked::NotAPattern));
+                            }
+                            let arg_ty = if fn_ty != Val::NONE
+                                && matches!(
+                                    c.view(arg_entry),
+                                    View::Rec(..) | View::Lam(Binder::Term, _)
+                                ) {
+                                c.along(fn_ty, args.to(k), true)
+                            } else {
+                                Val::NONE
+                            };
+                            steps.push(PatternStep::App(arg_entry, arg_ty));
+                        }
+                        cur = below;
+                    }
+                    View::Proj(below, label) => {
+                        let rec_ty = c.type_of(below);
+                        let rec_ty = if rec_ty != Val::NONE {
+                            c.force(rec_ty)
+                        } else {
+                            Val::NONE
+                        };
+                        if !matches!(c.kind_of(rec_ty), Some(Kind::RecTy | Kind::Record)) {
+                            if rec_ty != Val::NONE
+                                && let Some(b) = c.blocker(rec_ty)
+                            {
+                                c.note(conv::On::Blank(b));
+                            }
+                            return Err(word(Blocked::NotAPattern));
+                        }
+                        let labels = c.labels(rec_ty);
+                        let Some(pos) = c.terms.labels(labels).iter().position(|&lb| lb == label)
+                        else {
+                            return Err(word(Blocked::NotAPattern));
+                        };
+                        steps.push(PatternStep::Proj(labels, pos));
+                        cur = below;
+                    }
+                    _ => break,
+                }
+            }
+            steps.reverse();
+            let outer_lams = d.param - d.cod;
+            let base_outer = d.base - outer_lams;
+            let num_apps = steps
+                .iter()
+                .filter(|s| matches!(s, PatternStep::App(..)))
+                .count() as u32;
+            let child_base = base_outer + num_apps;
+            let body_inv = if num_apps == 0 && outer_lams == 0 {
+                rhs
+            } else {
+                let mut local_nested = Nested::default();
+                let mut child_d = InvertAt {
+                    solvable: d.cod,
+                    cod: d.param,
+                    param: d.param,
+                    base: child_base,
+                    place: base_outer,
+                };
+                for step in &steps {
+                    if let PatternStep::App(arg_val, arg_ty) = *step {
+                        let arg_rhs = c.out().var(child_base - 1 - child_d.place);
+                        invert_val(
+                            c,
+                            &mut Sink::Local(&mut local_nested),
+                            stage,
+                            child_d,
+                            arg_val,
+                            arg_ty,
+                            arg_rhs,
+                        )?;
+                        child_d.place += 1;
+                    }
+                }
+                if outer_lams == 0 {
+                    c.shift(rhs, num_apps)
+                } else {
+                    let mut repl = Vec::with_capacity(outer_lams as usize);
+                    for k in 0..outer_lams {
+                        let Some((pv, _)) = local_nested.get(d.cod + k) else {
+                            return Err(word(Blocked::UnusedPatternBinder));
+                        };
+                        let Some(tm) =
+                            c.instantiate_pval(&local_nested, pv, child_base, &[], child_base)
+                        else {
+                            return Err(word(Blocked::PartialPatternBinder));
+                        };
+                        repl.push(Some(tm));
+                    }
+                    c.moved_by(rhs, [d.base, child_base, base_outer], &|_, l| {
+                        repl[(l - base_outer) as usize]
+                    })
+                    .expect("pattern binder substitution")
+                }
+            };
+            sink.record(
+                c,
+                head_l,
+                c.binder_of(head_val),
+                base_outer,
+                &steps,
+                d.place,
+                body_inv,
+            )
+        }
+        view => {
+            if let Some(b) = c.blocker(v) {
+                c.note(conv::On::Blank(b));
+            }
+            Err(word(if matches!(view, View::Star) {
+                Blocked::NotInvertible
+            } else {
+                Blocked::NotAPattern
+            }))
+        }
     }
 }
 
@@ -65,28 +430,6 @@ fn arguments(m: &Machine, spine: &Spine) -> Vec<(Val, bool)> {
         .iter()
         .flat_map(each)
         .collect()
-}
-
-/// The variable of which the value is a field, however deep.
-fn projected(m: &Machine, mut v: Val) -> Option<u32> {
-    while let View::Proj(below, _) = m.view(v) {
-        v = below;
-    }
-    match m.view(v) {
-        View::Var(l) => Some(l),
-        _ => None,
-    }
-}
-
-/// The labels by which a field is reached from its variable.
-fn path_of(m: &Machine, mut field: Val) -> Vec<Name> {
-    let mut all = Vec::new();
-    while let View::Proj(below, label) = m.view(field) {
-        all.push(label);
-        field = below;
-    }
-    all.reverse();
-    all
 }
 
 /// What stands at a place of a spine, as far as it is computed to tell whether it is a variable.
@@ -146,6 +489,22 @@ pub fn invert(c: &mut Machine, spine: &Spine, depth: u32, stage: Stage) -> Resul
                 if l < ren.prefix && !binds(c.entry_at(own, l)) {
                     lower(c, &mut ren, own, l);
                 }
+                if ren.nested.is_some()
+                    && x.tag() == Tag::Var
+                    && l >= ren.prefix
+                    && ren.nested.as_deref().is_some_and(|n| n.contains_key(l))
+                {
+                    let dst = ren.dst;
+                    let tm = c.out().var(dst - 1 - to);
+                    Sink::Top {
+                        ren: &mut ren,
+                        own,
+                        repeated: &mut repeated,
+                        places: &mut places,
+                    }
+                    .record(c, l, c.binder_of(x), dst, &[], to, tm)?;
+                    continue;
+                }
                 let first = if l < ren.prefix {
                     Some(l)
                 } else {
@@ -164,7 +523,38 @@ pub fn invert(c: &mut Machine, spine: &Spine, depth: u32, stage: Stage) -> Resul
                 }
             }
             _ if entry != Entry::Var => return Err(UNDER_FACE),
-            View::Proj(..) if projected(c, x).is_some() => ren.fields.push((x, to)),
+            View::Rec(_, fields) if fields.is_empty() => continue,
+            view
+            @ (View::Rec(..) | View::Lam(Binder::Term, _) | View::App(..) | View::Proj(..)) => {
+                let ty = if matches!(view, View::Rec(..) | View::Lam(Binder::Term, _)) {
+                    expected_entry_ty(c, spine, own, to)
+                } else {
+                    Val::NONE
+                };
+                let dst = ren.dst;
+                let rhs = c.out().var(dst - 1 - to);
+                let mut sink = Sink::Top {
+                    ren: &mut ren,
+                    own,
+                    repeated: &mut repeated,
+                    places: &mut places,
+                };
+                invert_val(
+                    c,
+                    &mut sink,
+                    stage,
+                    InvertAt {
+                        solvable: 0,
+                        cod: depth,
+                        param: depth,
+                        base: dst,
+                        place: to,
+                    },
+                    x,
+                    ty,
+                    rhs,
+                )?;
+            }
             view => {
                 if let Some(b) = c.blocker(x) {
                     c.note(conv::On::Blank(b));
@@ -178,42 +568,17 @@ pub fn invert(c: &mut Machine, spine: &Spine, depth: u32, stage: Stage) -> Resul
             }
         }
     }
-    // a field has a place if neither its variable nor a field above or below it stands beside it
-    let fields = std::mem::take(&mut ren.fields);
-    for (k, &(x, to)) in fields.iter().enumerate() {
-        let p = projected(c, x).expect("a field");
-        let meets = |(i, &(y, _)): (usize, &(Val, u32))| {
-            let alike = || {
-                path_of(c, x)
-                    .iter()
-                    .zip(path_of(c, y))
-                    .all(|it| *it.0 == it.1)
-            };
-            i != k && projected(c, y) == Some(p) && alike()
-        };
-        let seen = |_: &u32| p >= ren.prefix || binds(c.entry_at(own, p));
-        match ren.level(p).filter(seen) {
-            Some(first) => places.extend([first, to]),
-            None if fields.iter().enumerate().any(meets) => places.push(to),
-            None => {
-                ren.fields.push((x, to));
-                continue;
-            }
-        }
-        repeated.push(p);
-    }
     if !places.is_empty() {
         if places.iter().any(|&to| to >= own.depth) && stage < Stage::Last {
             return Err(word(Blocked::NonLinear));
         }
-        // (beside an argument that is passed over, so is each that is a field)
-        if places.iter().any(|&to| to >= own.depth) {
-            let gone = ren.fields.extract_if(.., |f| f.1 >= own.depth);
-            repeated.extend(gone.filter_map(|f| projected(c, f.0)));
-        }
         places.sort_unstable();
         places.dedup();
-        without(c, &mut ren, own, &places);
+        let dropped = without(c, &mut ren, own, &places);
+        repeated.extend(dropped);
+    }
+    if ren.nested.as_deref().is_some_and(Nested::is_empty) {
+        ren.nested = None;
     }
     Ok(Inverse {
         ren,
@@ -232,11 +597,11 @@ pub fn repeats(m: &mut Machine, spine: &Spine, depth: u32) -> bool {
     )
 }
 
-/// The blank stands at distinct variables.
+/// The blank stands at distinct variables (plus any contractible 0-field records skipped by `invert`).
 pub fn at_variables(m: &mut Machine, v: Val, depth: u32) -> bool {
     let spine = Spine::of(m, v).expect("a blank");
     invert(m, &spine, depth, Stage::Horizon)
-        .is_ok_and(|it| it.repeated.is_empty() && it.ren.fields.is_empty())
+        .is_ok_and(|it| it.repeated.is_empty() && !it.ren.has_nested())
 }
 
 fn binds(entry: Entry) -> bool {
@@ -248,17 +613,30 @@ fn lower(m: &Machine, ren: &mut Ren, own: Cx, to: u32) {
     let bound = m
         .bound_from(m.outer(own, ren.prefix.min(own.depth)), to)
         .into_iter();
-    let bound = bound.filter(|&l| binds(m.entry_at(own, l)));
-    ren.extra.extend(bound.map(|l| (l, l)));
+    for l in bound.filter(|&l| binds(m.entry_at(own, l))) {
+        if m.entry_at(own, l) == Entry::Var {
+            let v = m.at_level(own.env, l);
+            if matches!(m.view(v), View::Var(k) if k == l) {
+                m.send(ren, v, l);
+                continue;
+            }
+        }
+        ren.extra.level(l, l);
+    }
     ren.prefix = ren.prefix.min(to);
 }
 
-/// Nothing goes to these places, which ascend.
-fn without(m: &mut Machine, ren: &mut Ren, own: Cx, places: &[u32]) {
+/// Nothing goes to these places, which ascend. Returns any nested variable levels whose
+/// partial value lost a leaf.
+fn without(m: &mut Machine, ren: &mut Ren, own: Cx, places: &[u32]) -> Vec<u32> {
     lower(m, ren, own, places[0]);
     ren.extra.retain(|to| places.binary_search(&to).is_err());
-    ren.fields.retain(|f| places.binary_search(&f.1).is_err());
+    let mut dropped = Vec::new();
+    if let Some(nested) = ren.nested.as_deref_mut() {
+        nested.drop_all_places(places, &mut dropped);
+    }
     ren.stamp = m.stamp();
+    dropped
 }
 
 /// The renaming of `cx` that lacks these levels, which ascend. `named` is asked of each later variable whose type names one of them:
@@ -341,7 +719,8 @@ fn unrepeated(c: &mut C, id: BlankId, inverse: &mut Inverse) -> Option<()> {
     let gone = (inverse.ren.extra.sorted().into_iter()).filter(|it| resting.contains(&it.1));
     inverse.resting = (gone.collect(), cx);
     (inverse.repeated).extend(inverse.resting.0.iter().map(|it| it.0));
-    without(c, &mut inverse.ren, own, &inverse.places);
+    let dropped = without(c, &mut inverse.ren, own, &inverse.places);
+    inverse.repeated.extend(dropped);
     Some(())
 }
 
@@ -570,7 +949,7 @@ fn solve_by_reading(
     // (or have found at the end of a path a blank that the value does not name)
     let here = here && other != Val::NONE && ends == c.ends_read();
     let here = here && (!other.meta() || c.may_be_kept(&inverse.ren, other));
-    if here && !c.offends(&inverse.ren, other, depth) {
+    if here && !inverse.ren.has_nested() && !c.offends(&inverse.ren, other, depth) {
         c.solve(id, other, Some(At { tm: term, cx: own }));
     } else {
         let x = c.name("x");
@@ -902,11 +1281,6 @@ fn opened(
     if found.stays {
         return Err(waits(found.why));
     }
-    // (applied to a field, it takes a value only as that is written)
-    let own = c.row(id).cx.depth;
-    if inverse.ren.fields.iter().any(|it| it.1 >= own) {
-        return Err(waits(found.why));
-    }
     let stop = match opening(c, j, &mut inverse.ren, [other, ty]) {
         Some(Ok(t)) => return Ok(t),
         Some(Err(stop)) => stop,
@@ -924,7 +1298,7 @@ fn opened(
     }
     if let Some(&x) = found.doubtful.first()
         && inverse.repeated.is_empty()
-        && inverse.ren.fields.is_empty()
+        && !inverse.ren.has_nested()
         && hangs_on(c, j, other, &found.doubtful)
     {
         let (View::Var(l) | View::Dim(l) | View::CofVar(l)) = c.view(x) else {

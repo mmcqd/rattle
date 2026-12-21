@@ -14,7 +14,7 @@ use crate::limit::{Limit, limit};
 use crate::machine::{Exact, FEW, Machine, OPENED, READ};
 use crate::scope::{Cx, Entry, Scope};
 use crate::term::{
-    Binder, BlankId, Builder, DIM, LEVEL, Level, Levels, Name, Node, Terms, Tm, tag,
+    Binder, BlankId, Builder, DIM, LEVEL, Labels, Level, Levels, Name, Node, Terms, Tm, tag,
 };
 use crate::value::*;
 use crate::view::View;
@@ -33,8 +33,9 @@ pub struct Ren {
     pub bare: bool,
     /// other levels, with what they become
     pub extra: Sent,
-    /// fields of variables that count as variables, with the level that they become
-    pub fields: Vec<(Val, u32)>,
+    /// nested partial-value substitutions (Kovács & Bocquet, storing real `Tm`s, no custom AST);
+    /// boxed so the >99% non-nested fast path pays only one null word inside `Ren`
+    pub nested: Option<Box<Nested>>,
     /// levels from `src` on are bound in the reading, and become those from `dst` on
     pub src: u32,
     pub dst: u32,
@@ -66,6 +67,182 @@ pub struct Ren {
     pub anywhere: u32,
 }
 
+/// A neutral's path from its head, with the arguments and their types for inversion.
+#[derive(Clone, Copy)]
+pub enum PatternStep {
+    App(Val, Val),
+    Proj(Labels, usize),
+}
+
+/// A leaf uses one destination place, under the lambdas on its path. A projection
+/// preserves that place. Inverting an application supplies only fresh lambda
+/// arguments, so no other destination place can enter the term.
+#[derive(Clone, Copy)]
+enum PValNode {
+    Bot,
+    Top,
+    Total { tm: Tm, place: u32 },
+    Rec(Labels, u32, u32),
+    Lam(u32),
+}
+
+#[derive(Clone, Copy)]
+enum NestedRead {
+    NotNested,
+    In(Val, u32),
+    Done(Tm),
+    Err(Stop),
+}
+
+#[derive(Clone, Copy)]
+enum NestedOffend {
+    NotNested,
+    Offends,
+    In(u32),
+    Clean,
+}
+
+/// Flat arena of nested partial-value substitutions attached to a [`Ren`].
+#[derive(Clone, Default)]
+pub struct Nested {
+    entries: Map<u32, (u32, u32)>,
+    pvals: Vec<PValNode>,
+}
+
+impl Nested {
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn contains_key(&self, l: u32) -> bool {
+        self.entries.contains_key(&l)
+    }
+
+    pub fn get(&self, l: u32) -> Option<(u32, u32)> {
+        self.entries.get(&l).copied()
+    }
+
+    /// At a given level only occurrences of the same binder can be combined.
+    pub fn root(&mut self, level: u32, binder: u32) -> Option<u32> {
+        if let Some((id, previous)) = self.get(level) {
+            return (previous == binder).then_some(id);
+        }
+        let id = self.alloc(1);
+        self.entries.insert(level, (id, binder));
+        Some(id)
+    }
+
+    /// A record reserves its fields together the first time a projection reaches it.
+    fn alloc(&mut self, count: u32) -> u32 {
+        let start = self.pvals.len() as u32;
+        self.pvals.resize((start + count) as usize, PValNode::Bot);
+        start
+    }
+
+    fn pval_node(&self, id: u32) -> PValNode {
+        self.pvals[id as usize]
+    }
+
+    fn pval_is_total(&self, id: u32) -> bool {
+        let mut stack = vec![id];
+        while let Some(cur) = stack.pop() {
+            match self.pval_node(cur) {
+                PValNode::Bot | PValNode::Top => return false,
+                PValNode::Total { .. } => {}
+                PValNode::Rec(_, start, len) => stack.extend(start..start + len),
+                PValNode::Lam(body) => stack.push(body),
+            }
+        }
+        true
+    }
+
+    fn collect_places(&self, id: u32, out: &mut Vec<u32>) {
+        let mut stack = vec![id];
+        while let Some(cur) = stack.pop() {
+            match self.pval_node(cur) {
+                PValNode::Bot | PValNode::Top => {}
+                PValNode::Total { place, .. } => out.push(place),
+                PValNode::Rec(_, start, len) => stack.extend((start..start + len).rev()),
+                PValNode::Lam(body) => stack.push(body),
+            }
+        }
+    }
+
+    /// Follow a single path, sharing any prefix already present. If the paths
+    /// overlap, the old subtree and the incoming leaf both lose their places.
+    pub fn insert(
+        &mut self,
+        terms: &Terms,
+        mut id: u32,
+        path: &[PatternStep],
+        place: u32,
+        tm: Tm,
+        collided: &mut Vec<u32>,
+    ) -> bool {
+        for &step in path {
+            if let PValNode::Bot = self.pval_node(id) {
+                let node = match step {
+                    PatternStep::App(..) => PValNode::Lam(self.alloc(1)),
+                    PatternStep::Proj(labels, _) => {
+                        let len = terms.labels(labels).len() as u32;
+                        PValNode::Rec(labels, self.alloc(len), len)
+                    }
+                };
+                self.pvals[id as usize] = node;
+            }
+            id = match (self.pval_node(id), step) {
+                (PValNode::Lam(body), PatternStep::App(..)) => body,
+                (PValNode::Rec(labels, start, _), PatternStep::Proj(ls, k)) if labels == ls => {
+                    start + k as u32
+                }
+                _ => break,
+            };
+        }
+        if let PValNode::Bot = self.pval_node(id) {
+            self.pvals[id as usize] = PValNode::Total { tm, place };
+            return false;
+        }
+        self.collect_places(id, collided);
+        collided.push(place);
+        self.pvals[id as usize] = PValNode::Top;
+        true
+    }
+
+    /// Lose all leaves of a pruned place, including leaves under other heads.
+    pub fn drop_all_places(&mut self, places: &[u32], dropped: &mut Vec<u32>) {
+        let entries: Vec<_> = self
+            .entries
+            .sorted()
+            .into_iter()
+            .map(|(&l, &(root, _))| (l, root))
+            .collect();
+        for (l, root) in entries {
+            if self.drop_places_at(root, places) {
+                dropped.push(l);
+            }
+        }
+    }
+
+    fn drop_places_at(&mut self, id: u32, places: &[u32]) -> bool {
+        let mut hit = false;
+        let mut stack = vec![id];
+        while let Some(cur) = stack.pop() {
+            match self.pval_node(cur) {
+                PValNode::Bot | PValNode::Top => {}
+                PValNode::Total { place, .. } => {
+                    if places.binary_search(&place).is_ok() {
+                        self.pvals[cur as usize] = PValNode::Top;
+                        hit = true;
+                    }
+                }
+                PValNode::Rec(_, start, len) => stack.extend(start..start + len),
+                PValNode::Lam(body) => stack.push(body),
+            }
+        }
+        hit
+    }
+}
+
 /// Where variables go, by their levels, with the binder whose variable is meant: see `Machine::send`.
 #[derive(Clone, Default)]
 pub struct Sent(Map<u32, (u32, Option<u32>)>);
@@ -83,6 +260,16 @@ impl Sent {
 
     pub fn remove(&mut self, l: u32) -> Option<u32> {
         self.0.remove(&l).map(|it| it.0)
+    }
+
+    /// Removes `l` iff it is not present or was recorded for this exact term `binder`.
+    /// Returns `None` if `l` belongs to a different binder or to a non-term variable (`Dim`/`CofVar`).
+    pub fn take_for_binder(&mut self, l: u32, binder: u32) -> Option<Option<u32>> {
+        match self.0.get(&l) {
+            None => Some(None),
+            Some(&(_, prev)) if prev == Some(binder) => Some(self.0.remove(&l).map(|it| it.0)),
+            Some(_) => None,
+        }
     }
 
     pub fn retain(&mut self, f: impl Fn(u32) -> bool) {
@@ -127,7 +314,7 @@ impl Ren {
             home: cx,
             bare: false,
             extra: Sent::default(),
-            fields: Vec::new(),
+            nested: None,
             src: cx.depth,
             dst: cx.depth,
             occurs: None,
@@ -158,6 +345,17 @@ impl Ren {
     /// The context for which it was made.
     pub fn home(&self) -> Cx {
         self.home
+    }
+
+    #[inline]
+    pub fn has_nested(&self) -> bool {
+        self.nested.as_deref().is_some_and(|n| !n.is_empty())
+    }
+
+    #[inline]
+    pub fn nested_mut(&mut self) -> &mut Nested {
+        self.nested
+            .get_or_insert_with(|| Box::new(Nested::default()))
     }
 
     /// The context's own texts read as themselves.
@@ -1095,13 +1293,27 @@ impl<'h> Machine<'h> {
             return false;
         }
         if let View::Var(l) | View::Dim(l) | View::CofVar(l) = self.view(v) {
-            return self.goes_to(r, v, l, d).is_none();
+            if self.goes_to(r, v, l, d).is_some() {
+                return false;
+            }
+            return !r
+                .nested
+                .as_deref()
+                .and_then(|n| self.nested_of(r, n, v, l).map(|root| n.pval_is_total(root)))
+                .unwrap_or(false);
         }
         if v.tag() <= Tag::Lit {
             return false;
         }
         assert!(r.stamp != 0);
         self.offends_once([v.0, r.stamp.into()], v.meta(), |m| {
+            if let Some(nested) = r.nested.as_deref()
+                && !nested.is_empty()
+                && matches!(m.kind(v), Kind::App | Kind::Proj)
+                && let Some(off) = m.nested_neutral_offends(r, nested, v, d)
+            {
+                return off;
+            }
             if let Some((id, at)) = m.away(v) {
                 let t = m.bare(id).text();
                 return m.through_solution((2, id), false, |m| m.text_offends(r, at, 0, t, d));
@@ -1464,7 +1676,16 @@ impl<'h> Machine<'h> {
             View::Nat(n) => return Ok(self.nat_node(n)),
             View::Var(l) | View::Dim(l) | View::CofVar(l) => match self.goes_to(r, v, l, d) {
                 Some(to) => return Ok(self.out().var(r.depth(d) - 1 - to)),
-                None => return self.out_of_scope(r, v, d),
+                None => {
+                    if let Some(nested) = r.nested.as_deref()
+                        && let Some(root) = self.nested_of(r, nested, v, l)
+                        && let Some(tm) =
+                            self.instantiate_pval(nested, root, r.dst, &[], r.depth(d))
+                    {
+                        return Ok(tm);
+                    }
+                    return self.out_of_scope(r, v, d);
+                }
             },
             View::Zero => Node::Zero,
             View::One => Node::One,
@@ -1486,6 +1707,258 @@ impl<'h> Machine<'h> {
             view => return self.read_once(r, v, view, d),
         };
         Ok(self.out().mk(node))
+    }
+
+    fn nested_of(&self, r: &Ren, nested: &Nested, v: Val, l: u32) -> Option<u32> {
+        if v.tag() != Tag::Var || l >= r.src {
+            return None;
+        }
+        let (root, binder) = nested.get(l)?;
+        if binder != self.binder_of(v) {
+            return None;
+        }
+        Some(root)
+    }
+
+    fn nested_proj_kid(&self, nested: &Nested, pv: u32, label: Name) -> Option<u32> {
+        let PValNode::Rec(labels, start, _) = nested.pval_node(pv) else {
+            return None;
+        };
+        let pos = self
+            .terms
+            .labels(labels)
+            .iter()
+            .position(|&lb| lb == label)?;
+        Some(start + pos as u32)
+    }
+
+    fn heads_a_nested(&mut self, r: &Ren, nested: &Nested, at: Scope, k: u32, mut f: Tm) -> bool {
+        while let Some(below) = self.terms.eliminated(f) {
+            f = below;
+        }
+        let Some(ix) = self.terms.var(f).and_then(|ix| ix.checked_sub(k)) else {
+            return false;
+        };
+        let x = self.peek(self.at_index(at, ix));
+        x.tag() == Tag::Var && self.nested_of(r, nested, x, self.aux(x)).is_some()
+    }
+
+    /// Instantiate a total `PValNode` at `out_depth` with `applied_args` (each at `out_depth`)
+    /// substituting for the enclosing `Lam` arguments (`dst..dst+applied_args.len()`).
+    pub fn instantiate_pval(
+        &mut self,
+        nested: &Nested,
+        id: u32,
+        dst: u32,
+        applied_args: &[Tm],
+        out_depth: u32,
+    ) -> Option<Tm> {
+        self.deeper();
+        match nested.pval_node(id) {
+            PValNode::Bot | PValNode::Top => None,
+            PValNode::Total { tm, .. } => {
+                if applied_args.is_empty() {
+                    return Some(self.shift(tm, out_depth - dst));
+                }
+                let from = dst + applied_args.len() as u32;
+                Some(
+                    self.moved_by(tm, [from, out_depth, dst], &|_, l| {
+                        Some(applied_args[(l - dst) as usize])
+                    })
+                    .expect("pattern term"),
+                )
+            }
+            PValNode::Rec(labels, start, len) => {
+                let mut out = Vec::with_capacity(len as usize);
+                for f in start..start + len {
+                    out.push(self.instantiate_pval(nested, f, dst, applied_args, out_depth)?);
+                }
+                Some(self.out().mk(Node::Rec(labels, &out)))
+            }
+            PValNode::Lam(body) => {
+                let mut shifted: Vec<Tm> = applied_args.iter().map(|&a| self.shift(a, 1)).collect();
+                shifted.push(self.out().var(0));
+                let body = self.instantiate_pval(nested, body, dst, &shifted, out_depth + 1)?;
+                let x = self.name("x");
+                Some(self.out().lam(x, Binder::Term, body))
+            }
+        }
+    }
+
+    fn read_nested_arg(&mut self, r: &Ren, app_val: Val, k: usize, arg_val: Val, d: u32) -> Read {
+        match self.read_back(r, arg_val, d) {
+            Err(stop) if stop.why == Why::Untyped => {
+                let (fn_ty, args) = self.function(app_val);
+                let dom = self.along(fn_ty, args.to(k), true);
+                self.read_at(r, arg_val, dom, d)
+            }
+            Err(stop) if r.elements => {
+                let (fn_ty, args) = self.function(app_val);
+                let dom = self.along(fn_ty, args.to(k), true);
+                self.element_for(r, arg_val, dom, d).ok_or(stop)
+            }
+            read => read,
+        }
+    }
+
+    /// Read back an `App`/`Proj` neutral whose root is a variable in `nested` (zero-alloc spine walk).
+    fn read_nested_neutral(&mut self, r: &Ren, nested: &Nested, v: Val, d: u32) -> Option<Read> {
+        let mut applied_args = Vec::new();
+        match self.walk_nested_read(r, nested, v, d, &mut applied_args) {
+            NestedRead::NotNested => None,
+            NestedRead::Done(tm) => Some(Ok(tm)),
+            NestedRead::Err(stop) => Some(Err(self.through(v, stop, None))),
+            NestedRead::In(root, pv) => {
+                if let Some(tm) =
+                    self.instantiate_pval(nested, pv, r.dst, &applied_args, r.depth(d))
+                {
+                    return Some(Ok(tm));
+                }
+                if let Some(one) = self.its_element(r, v, d) {
+                    return Some(Ok(one));
+                }
+                Some(Err(self.stop(Why::Scope, root, None)))
+            }
+        }
+    }
+
+    fn walk_nested_read(
+        &mut self,
+        r: &Ren,
+        nested: &Nested,
+        v: Val,
+        d: u32,
+        applied_args: &mut Vec<Tm>,
+    ) -> NestedRead {
+        self.deeper();
+        let cur = self.peek(v);
+        match self.kind_of(cur) {
+            Some(Kind::Var) => match self.nested_of(r, nested, cur, self.aux(cur)) {
+                Some(root) => NestedRead::In(cur, root),
+                None => NestedRead::NotNested,
+            },
+            Some(Kind::App) => {
+                let mut state =
+                    self.walk_nested_read(r, nested, self.part(cur, 0), d, applied_args);
+                if matches!(state, NestedRead::NotNested | NestedRead::Err(_)) {
+                    return state;
+                }
+                for (k, arg) in self.parts(cur).from(1).iter().enumerate() {
+                    let tm = match state {
+                        NestedRead::In(root, pv) => match nested.pval_node(pv) {
+                            PValNode::Bot | PValNode::Top => return NestedRead::In(root, pv),
+                            PValNode::Lam(body) => match self.read_nested_arg(r, cur, k, arg, d) {
+                                Ok(t) => {
+                                    applied_args.push(t);
+                                    state = NestedRead::In(root, body);
+                                    continue;
+                                }
+                                Err(stop) => return NestedRead::Err(stop),
+                            },
+                            _ => match self.instantiate_pval(
+                                nested,
+                                pv,
+                                r.dst,
+                                applied_args,
+                                r.depth(d),
+                            ) {
+                                Some(tm) => tm,
+                                None => return NestedRead::In(root, pv),
+                            },
+                        },
+                        NestedRead::Done(tm) => tm,
+                        other => return other,
+                    };
+                    match self.read_nested_arg(r, cur, k, arg, d) {
+                        Ok(arg_tm) => {
+                            let app = self.out().app(tm, &[arg_tm]);
+                            state = NestedRead::Done(self.reduced(app));
+                        }
+                        Err(stop) => return NestedRead::Err(stop),
+                    }
+                }
+                state
+            }
+            Some(Kind::Proj) => {
+                match self.walk_nested_read(r, nested, self.part(cur, 0), d, applied_args) {
+                    NestedRead::In(root, pv) => {
+                        let label = Name(self.aux(cur));
+                        if let Some(kid) = self.nested_proj_kid(nested, pv, label) {
+                            return NestedRead::In(root, kid);
+                        }
+                        match self.instantiate_pval(nested, pv, r.dst, applied_args, r.depth(d)) {
+                            Some(tm) => {
+                                let proj = self.out().mk(Node::Proj(tm, label));
+                                NestedRead::Done(self.reduced(proj))
+                            }
+                            None => NestedRead::In(root, pv),
+                        }
+                    }
+                    NestedRead::Done(tm) => {
+                        let label = Name(self.aux(cur));
+                        let proj = self.out().mk(Node::Proj(tm, label));
+                        NestedRead::Done(self.reduced(proj))
+                    }
+                    other => other,
+                }
+            }
+            _ => NestedRead::NotNested,
+        }
+    }
+
+    /// Conservative offense check for an `App`/`Proj` neutral rooted at a variable in `nested`.
+    fn nested_neutral_offends(&mut self, r: &Ren, nested: &Nested, v: Val, d: u32) -> Option<bool> {
+        match self.walk_nested_offends(r, nested, v, d) {
+            NestedOffend::NotNested => None,
+            NestedOffend::Offends => Some(true),
+            NestedOffend::Clean => Some(false),
+            NestedOffend::In(pv) => Some(!nested.pval_is_total(pv)),
+        }
+    }
+
+    fn walk_nested_offends(&mut self, r: &Ren, nested: &Nested, v: Val, d: u32) -> NestedOffend {
+        self.deeper();
+        let cur = self.peek(v);
+        match self.kind_of(cur) {
+            Some(Kind::Var) => match self.nested_of(r, nested, cur, self.aux(cur)) {
+                Some(root) => NestedOffend::In(root),
+                None => NestedOffend::NotNested,
+            },
+            Some(Kind::App) => {
+                let mut state = self.walk_nested_offends(r, nested, self.part(cur, 0), d);
+                if matches!(state, NestedOffend::NotNested | NestedOffend::Offends) {
+                    return state;
+                }
+                for arg in self.parts(cur).from(1).iter() {
+                    if let NestedOffend::In(pv) = state {
+                        match nested.pval_node(pv) {
+                            PValNode::Bot | PValNode::Top => return NestedOffend::Offends,
+                            PValNode::Lam(body) => state = NestedOffend::In(body),
+                            _ if nested.pval_is_total(pv) => state = NestedOffend::Clean,
+                            _ => return NestedOffend::Offends,
+                        }
+                    }
+                    if self.offends(r, arg, d) {
+                        return NestedOffend::Offends;
+                    }
+                }
+                state
+            }
+            Some(Kind::Proj) => match self.walk_nested_offends(r, nested, self.part(cur, 0), d) {
+                NestedOffend::In(pv) => {
+                    if let Some(kid) = self.nested_proj_kid(nested, pv, Name(self.aux(cur))) {
+                        return NestedOffend::In(kid);
+                    }
+                    if nested.pval_is_total(pv) {
+                        NestedOffend::Clean
+                    } else {
+                        NestedOffend::Offends
+                    }
+                }
+                other => other,
+            },
+            _ => NestedOffend::NotNested,
+        }
     }
 
     /// From now on this variable, and no other of its level, goes to that level. Gives where it went before.
@@ -1872,24 +2345,8 @@ impl<'h> Machine<'h> {
         read
     }
 
-    /// One field of one variable, wherever the two values lie.
-    fn is_that_field(&self, mut a: Val, mut b: Val) -> bool {
-        loop {
-            match (self.view(a), self.view(b)) {
-                (View::Proj(x, l), View::Proj(y, k)) if l == k => (a, b) = (x, y),
-                (View::Var(l), View::Var(k)) => {
-                    return (l, self.binder_of(a)) == (k, self.binder_of(b));
-                }
-                _ => return false,
-            }
-        }
-    }
-
-    /// The level of the let whose value it is, or of the field that it is.
+    /// The level of the let whose value it is.
     pub(crate) fn as_variable(&mut self, r: &Ren, v: Val) -> Option<u32> {
-        if let Some(field) = r.fields.iter().find(|f| self.is_that_field(f.0, v)) {
-            return Some(field.1);
-        }
         // (the reading of a closed value is one node wherever it stands)
         let closed = v.flags() & (OPEN | ATOMS | META) == 0;
         if r.lets == Val::NONE || closed && (!self.reading.shows || self.is_an_atom(v)) {
@@ -2270,6 +2727,13 @@ impl<'h> Machine<'h> {
         if new != v {
             return self.read_back(r, new, d);
         }
+        if let Some(nested) = r.nested.as_deref()
+            && !nested.is_empty()
+            && matches!(self.kind(v), Kind::App | Kind::Proj)
+            && let Some(read) = self.read_nested_neutral(r, nested, v, d)
+        {
+            return read;
+        }
         let lazy = v.tag() == Tag::Cell && matches!(self.view(v), View::Lazy);
         if r.elements
             && !lazy
@@ -2568,7 +3032,7 @@ impl<'h> Machine<'h> {
     /// Of a blank in its own context: the level from which on the renaming takes none of its variables, which are terms.
     pub fn lacks_all_from(&self, r: &Ren, v: Val) -> Option<u32> {
         let (cx, at) = (self.row(BlankId(self.aux(v))).cx, self.place_of(v));
-        (r.occurs.is_some() && at == cx.env && cx.depth <= r.src && r.fields.is_empty())
+        (r.occurs.is_some() && at == cx.env && cx.depth <= r.src && !r.has_nested())
             .then_some(())?;
         let from = self.count(self.common(self.cut(r.env, r.prefix), at.list));
         let last = cx
@@ -2630,7 +3094,11 @@ impl<'h> Machine<'h> {
     /// Which of the variables around a text read as themselves.
     fn unmoved(&mut self, r: &Ren, at: Scope, t: Tm, under: u32, d: u32) -> Same {
         let to = r.depth(d);
-        let own = at.list == r.env && to == r.prefix && r.src == r.dst && r.takes_texts();
+        let own = at.list == r.env
+            && to == r.prefix
+            && r.src == r.dst
+            && r.takes_texts()
+            && !r.has_nested();
         let own = own && self.count(at.list) == to && !(self.reading.afresh && self.terms.hole(t));
         if r.way == Way::Normal || !own && self.terms.rooted(t) {
             return Same::None;
@@ -2788,6 +3256,12 @@ impl<'h> Machine<'h> {
 
     /// The value of the variable that the text applies or projects shows what it is: the text computes.
     fn computes(&mut self, r: &Ren, at: Scope, k: u32, f: Tm) -> bool {
+        if let Some(nested) = r.nested.as_deref()
+            && !nested.is_empty()
+            && self.heads_a_nested(r, nested, at, k, f)
+        {
+            return true;
+        }
         let Some(x) = self.shown_head(r, at, k, f) else {
             return false;
         };
@@ -3487,5 +3961,33 @@ impl<'h> Machine<'h> {
         });
         done.put(key, new.0.into());
         new
+    }
+}
+
+#[cfg(test)]
+mod nested_tests {
+    use super::*;
+    use crate::term::Pen;
+
+    #[test]
+    fn projections_share_one_record_and_only_overlaps_collide() {
+        let (terms, mut pen) = (Terms::new(1 << 20), Pen::default());
+        let mut out = terms.build(&mut pen);
+        let width = 256;
+        let labels = out.positions(width);
+        let mut nested = Nested::default();
+        let root = nested.root(0, 0).unwrap();
+        let mut lost = Vec::new();
+        for k in 0..width {
+            let path = [PatternStep::Proj(labels, k)];
+            let tm = out.var((width - k) as u32);
+            assert!(!nested.insert(&terms, root, &path, k as u32, tm, &mut lost));
+        }
+        assert_eq!(nested.pvals.len(), width + 1);
+        assert!(nested.pval_is_total(root));
+        let path = [PatternStep::Proj(labels, 7)];
+        assert!(nested.insert(&terms, root, &path, width as u32, out.var(0), &mut lost));
+        assert_eq!(lost, [7, width as u32]);
+        assert!(!nested.pval_is_total(root));
     }
 }

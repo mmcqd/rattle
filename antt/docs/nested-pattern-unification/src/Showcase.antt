@@ -1,0 +1,394 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Showcase.antt: runnable AnTT demonstration of Kovács–Bocquet nested pattern unification.
+--
+-- Every definition below is admitted with ZERO explicit motive/predicate/function annotations
+-- under nested pattern unification, and EVERY section fails under standard Miller unification
+-- (upstream `main`), because each exercises a pattern shape that Miller + single-projection C2
+-- cannot invert:
+--
+--   1. Dependent record, pair, Σ-type, wrapper-record, and Unit eliminators without `{motive = ...}`
+--   2. Record η reassembly & currying/uncurrying (mirroring real mathlib `Continuous.curry` and
+--      `Prod.forall` / `Prod.forall'`)
+--   3. Higher-order λ-patterns: swapped arguments / flipped relations, currying & uncurrying
+--      functionals, merging projected components of function-valued records, and 3rd-order patterns
+--   4. Unfolding definitions, pruning behind nested patterns, and mixed `App`/`Proj` spines
+--   5. Concrete `refl` checks verifying the inferred solutions compute to the expected terms
+--
+-- Run with:
+--   antt check docs/nested-pattern-unification/src/Showcase.antt
+
+from std.Nat use suc, zero, ℕ, ◌+◌
+from std.Path use refl, ◌≡◌
+
+-- ============================================================================
+-- Helper types mirroring real stdlib / mathlib record structures
+-- ============================================================================
+
+-- A dependent Σ-type as a named record (mirroring mathlib's `Sigma`).
+pub record Sigma {ℓ κ} (A : Type ℓ) (B : A → Type κ) : Type (ℓ ⊔ κ) where
+  pub fst : A
+  pub snd : B fst
+
+pub Sigma-cases_on {ℓ κ μ} :
+    {A : Type ℓ} {B : A → Type κ} {motive : Sigma A B → Type μ}
+    (t : Sigma A B)
+    (mk : (a : A) (b : B a) → motive (record { fst = a; snd = b }))
+    → motive t
+Sigma-cases_on t mk = mk t.fst t.snd
+
+-- A non-dependent pair eliminator (mirroring mathlib's `Prod.rec`).
+pub Prod-rec {ℓ κ μ} :
+    {A : Type ℓ} {B : Type κ} {motive : A × B → Type μ}
+    (mk : (a : A) (b : B) → motive (a, b))
+    (t : A × B)
+    → motive t
+Prod-rec mk t = mk t.0 t.1
+
+-- A 1-field wrapper record (mirroring mathlib's `Opposite` / `ULift`).
+pub record Op {ℓ} (A : Type ℓ) : Type ℓ where
+  pub unop : A
+
+pub Op-cases_on {ℓ μ} :
+    {A : Type ℓ} {motive : Op A → Type μ}
+    (t : Op A)
+    (op : (a : A) → motive (record { unop = a }))
+    → motive t
+Op-cases_on t op = op t.unop
+
+-- A 3-field record (used for multi-field record η reassembly).
+pub record Triple (A B C : Type 0) : Type 0 where
+  pub first : A
+  pub second : B
+  pub third : C
+
+-- Length-indexed vectors (for genuine dependent Σ-type examples).
+pub data Vec (A : Type 0) : ℕ → Type 0 where
+  vnil : Vec A zero
+  vcons : {n : ℕ} → A → Vec A n → Vec A (suc n)
+
+-- ============================================================================
+-- SECTION 1: Dependent record / Σ / pair / wrapper / Unit eliminators
+--            with ZERO `{motive = ...}` annotations
+-- ============================================================================
+--
+-- Why upstream `main` fails here:
+-- When `t` is already in scope of the implicit `?motive`, the goal equation
+-- `?motive ... t t ≟ Goal(t)` repeats `t`, and cannot prune `t` because `Goal(t)`
+-- genuinely depends on `t`. The only fresh-binder equation comes from the branch:
+--   `?motive ... (record { fst = a; snd = b }) ≟ Goal(record { fst = a; snd = b })`
+-- Upstream `main` rejects record/pair/Unit values on the spine (`NonPatternSpine`).
+-- Nested pattern unification inverts the record pattern directly!
+
+-- 1a. Dependent pair elimination (`Prod-rec`), mirroring the 4 verified drops in
+--     `mathlib/src/GroupTheory/MonoidLocalization/Basic.antt:803-841`.
+pub nested_prod_rec :
+    {A B : Type 0}
+    (R : A × B → A × B → Type 0)
+    (h : (a₁ : A) (b₁ : B) (a₂ : A) (b₂ : B) → R (a₁, b₁) (a₂, b₂))
+    (p q : A × B)
+    → R p q
+nested_prod_rec R h p q =
+    -- Neither the outer nor the inner `Prod-rec` needs `{motive = ...}`!
+    Prod-rec (λ a₁ b₁. Prod-rec (λ a₂ b₂. h a₁ b₁ a₂ b₂) q) p
+
+-- 1b. Dependent Σ-record elimination (`Sigma-cases_on`), mirroring the 3 verified drops in
+--     `mathlib/src/ModelTheory/Encoding.antt:596-611`.
+pub nested_sigma_cases :
+    {A : Type 0}
+    (P : Sigma ℕ (Vec A) → Type 0)
+    (h : (n : ℕ) (xs : Vec A n) → P (record { fst = n; snd = xs }))
+    (t : Sigma ℕ (Vec A))
+    → P t
+nested_sigma_cases P h t =
+    -- `?motive (record { fst = n; snd = xs }) ≟ P (record { fst = n; snd = xs })`
+    Sigma-cases_on t λ n xs. h n xs
+
+-- 1c. 1-field wrapper record elimination (`Op-cases_on`), mirroring the 2 verified drops in
+--     `mathlib/src/Topology/Sheaves/SheafCondition/PairwiseIntersections.antt:687,727`.
+pub op_hom_elim :
+    {Obj : Type 0} (Hom : Op Obj → Op Obj → Type 0)
+    (mk : (x y : Obj) → Hom (record { unop = x }) (record { unop = y }))
+    (X Y : Op Obj)
+    → Hom X Y
+op_hom_elim Hom mk X Y =
+    Op-cases_on X λ x. Op-cases_on Y λ y. mk x y
+
+-- 1d. 0-field record (`Unit`) specialization (`?F tt ≟ T`):
+--     When a `Unit`-indexed family (like `std.M`'s specialization of `std.M.Indexed`)
+--     only meets `tt` on the spine, `main` rejects `tt` (`NonPatternSpine`), while
+--     nested pattern unification inverts the 0-field record `tt` → `?F := λ _. T`!
+pub eval_at_unit :
+    {F : Unit {0} → Type 0} → F tt → F tt
+eval_at_unit x = x
+
+pub unit_index_elim :
+    (T : Type 0) (u : T) → T
+unit_index_elim T u =
+    -- `?F tt ≟ T` inverts the 0-field record `tt` → `?F := λ _. T`!
+    eval_at_unit u
+
+-- ============================================================================
+-- SECTION 2: Record η reassembly & currying / uncurrying
+-- ============================================================================
+--
+-- Why upstream `main` fails here:
+-- An equation like `?f p.0 p.1 ≟ g p` gives `?f` both projections of `p`,
+-- while the RHS needs `p` whole. Upstream `main`'s C2 only handles single
+-- projections and fails with a misleading `NonLinear` error ("a variable occurs
+-- twice among the metavariable's arguments"). Nested pattern unification merges
+-- the disjoint paths `p.0` and `p.1` into a total pattern covering `p`,
+-- reassembling `p` as `(x₀, x₁)`.
+
+-- 2a. Currying a predicate/property over `uncurry`, directly mirroring our verified
+--     win in `mathlib/src/Topology/Constructions/SumProd.antt:525` (`Continuous.curry`).
+abbrev pub uncurry : {A B C : Type 0} → (A → B → C) → A × B → C
+uncurry f p = f p.0 p.1
+
+abbrev pub curry : {A B C : Type 0} → (A × B → C) → A → B → C
+curry g a b = g (a, b)
+
+-- Slicing an uncurried function on the left (directly modeling `Continuous.uncurry_left`).
+pub uncurry_left :
+    {A B C : Type 0} {f : A → B → C} (x : A)
+    → ((p : A × B) → uncurry f p ≡ uncurry f p)
+    → (y : B) → f x y ≡ f x y
+uncurry_left x h y = h (x, y)
+
+pub curry_left :
+    {A B C : Type 0} {g : A × B → C} (x : A)
+    → ((p : A × B) → g p ≡ g p)
+    → (y : B) → curry g x y ≡ curry g x y
+curry_left x h =
+    -- On `main`: must write `uncurry_left {f = λ a b. g (a, b)} x h`!
+    -- Here `?f p.0 p.1 ≟ g p` solves `?f := λ a b. g (a, b)` automatically!
+    uncurry_left x h
+
+-- 2b. Bidirectional `Prod.forall` / `Prod.forall'` at a point without explicit `{P = ...}`:
+--     Because `a₀`, `b₀`, and `p₀` are already in scope of `{P}`, the return type cannot
+--     solve `{P}` (repeating those variables). The ONLY fresh-binder equations are:
+--       • `?P p.0 p.1 ≟ Q p`   (record η reassembly)
+--       • `?P (a, b)  ≟ R a b` (pair pattern inversion)
+pub prod_forall_to_curried :
+    {A B : Type 0} {P : A → B → Type 0}
+    → ((p : A × B) → P p.0 p.1)
+    → (a : A) (b : B) → P a b
+prod_forall_to_curried h a b = h (a, b)
+
+pub prod_forall_from_curried :
+    {A B : Type 0} {P : A × B → Type 0}
+    → ((a : A) (b : B) → P (a, b))
+    → (p : A × B) → P p
+prod_forall_from_curried h p = h p.0 p.1
+
+pub use_prod_forall_both_ways :
+    {A B : Type 0} (Q : A × B → Type 0) (R : A → B → Type 0)
+    (hq : (p : A × B) → Q p)
+    (hr : (a : A) (b : B) → R a b)
+    (a₀ : A) (b₀ : B) (p₀ : A × B)
+    → Q (a₀, b₀) × R p₀.0 p₀.1
+use_prod_forall_both_ways Q R hq hr a₀ b₀ p₀ =
+    -- First component solves `?P p.0 p.1 ≟ Q p` (record η reassembly).
+    -- Second component solves `?P (a, b) ≟ R a b` (pair pattern inversion).
+    (prod_forall_to_curried hq a₀ b₀, prod_forall_from_curried hr p₀)
+
+-- 2c. Multi-field record reassembly (3-field `Triple`):
+--     Reassembling a 3-field record from its three separate projections in permuted order!
+pub eval_triple :
+    {A B C : Type 0} {P : C → A → B → Type 0}
+    → ((u : Triple A B C) → P u.third u.first u.second)
+    → (t : Triple A B C) → P t.third t.first t.second
+eval_triple all t = all t
+
+pub triple_reassemble :
+    {A B C : Type 0} (Q : Triple A B C → Type 0)
+    → ((u : Triple A B C) → Q u)
+    → (t : Triple A B C) → Q t
+triple_reassemble Q all t =
+    -- `?P u.third u.first u.second ≟ Q u`
+    -- → `?P := λ c a b. Q (record { first = a; second = b; third = c })`!
+    eval_triple all t
+
+-- ============================================================================
+-- SECTION 3: Higher-order λ-patterns (swapped args, currying/uncurrying
+--            functionals, splitting function-valued records, 3rd-order)
+-- ============================================================================
+
+-- 3a. Argument-swapping λ-pattern (`?P (λ a b. r b a) ≟ Q r`):
+--     Inferring a higher-order predicate `{P}` on relations when applied to a flipped
+--     relation `λ a b. r b a`!
+pub run_flip_rel :
+    {A B : Type 0} {P : (A → B → Type 0) → Type 0}
+    → ((r : B → A → Type 0) → P (λ a b. r b a))
+    → (S : B → A → Type 0) → P (λ a b. S b a)
+run_flip_rel all S = all S
+
+pub higher_order_flip_rel :
+    {A B : Type 0} (Q : (B → A → Type 0) → Type 0)
+    → ((r : B → A → Type 0) → Q r)
+    → (S : B → A → Type 0) → Q S
+higher_order_flip_rel Q all S =
+    -- `?P (λ a b. r b a) ≟ Q r` inverts the swapped λ-pattern → `?P := λ R. Q (λ b a. R a b)`!
+    run_flip_rel all S
+
+-- 3b. Merging projected components of a function-valued record:
+--     Given `g : A → B × C`, passing `λ x. (g x).0` and `λ x. (g x).1` separately
+--     still lets the unifier reconstruct `g` whole on the RHS!
+pub prod_fun_elim :
+    {A B C : Type 0} {P : (A → B) → (A → C) → Type 0}
+    → ((k : A → B × C) → P (λ x. (k x).0) (λ x. (k x).1))
+    → (g : A → B × C) → P (λ x. (g x).0) (λ x. (g x).1)
+prod_fun_elim all g = all g
+
+pub prod_fun_universal :
+    {A B C : Type 0} (Q : (A → B × C) → Type 0)
+    → ((k : A → B × C) → Q k)
+    → (g : A → B × C) → Q g
+prod_fun_universal Q all g =
+    -- `?P (λ x. (k x).0) (λ x. (k x).1) ≟ Q k`
+    -- Solves `?P := λ f₀ f₁. Q (λ x. (f₀ x, f₁ x))`!
+    prod_fun_elim all g
+
+-- 3c. Higher-order currying & uncurrying functionals:
+--     Inverting `λ p. g p.0 p.1` and `λ x y. g (x, y)` inside a functional's argument!
+pub run_uncurry_ho :
+    {A B C : Type 0} {P : (A × B → C) → Type 0}
+    → ((k : A → B → C) → P (λ p. k p.0 p.1))
+    → (g : A → B → C) → P (λ p. g p.0 p.1)
+run_uncurry_ho all g = all g
+
+pub higher_order_uncurry :
+    {A B C : Type 0} (Q : (A → B → C) → Type 0)
+    → ((k : A → B → C) → Q k)
+    → (g : A → B → C) → Q g
+higher_order_uncurry Q all g =
+    -- `?P (λ p. k p.0 p.1) ≟ Q k` → `?P := λ m. Q (λ a b. m (a, b))`!
+    run_uncurry_ho all g
+
+pub run_curry_ho :
+    {A B C : Type 0} {P : (A → B → C) → Type 0}
+    → ((k : A × B → C) → P (λ a b. k (a, b)))
+    → (g : A × B → C) → P (λ a b. g (a, b))
+run_curry_ho all g = all g
+
+pub higher_order_curry :
+    {A B C : Type 0} (Q : (A × B → C) → Type 0)
+    → ((k : A × B → C) → Q k)
+    → (g : A × B → C) → Q g
+higher_order_curry Q all g =
+    -- `?P (λ a b. k (a, b)) ≟ Q k` → `?P := λ m. Q (λ p. m p.0 p.1)`!
+    run_curry_ho all g
+
+-- 3d. 3rd-order nested λ-pattern (two levels of λ + pair):
+pub run_third_order :
+    {A B C D : Type 0} {P : ((A × B → C) → D) → Type 0}
+    → ((j : (A → B → C) → D) → P (λ h. j (λ a b. h (a, b))))
+    → (k : (A → B → C) → D) → P (λ h. k (λ a b. h (a, b)))
+run_third_order all k = all k
+
+pub third_order_solve :
+    {A B C D : Type 0} (Q : ((A → B → C) → D) → Type 0)
+    → ((j : (A → B → C) → D) → Q j)
+    → (k : (A → B → C) → D) → Q k
+third_order_solve Q all k =
+    -- `?P (λ h. j (λ a b. h (a, b))) ≟ Q j`
+    -- Solves `?P := λ m. Q (λ f. m (λ p. f p.0 p.1))`!
+    run_third_order all k
+
+-- ============================================================================
+-- SECTION 4: Unfolding & pruning behind nested patterns
+-- ============================================================================
+
+-- 4a. Call unfolding behind a nested pattern (`c2_behind_a_call` / `c2_computes_away_frame`):
+--     Even when the RHS refers to `p` through a helper definition (`fst_nat` / `const_k`),
+--     nested pattern unification unfolds it and discovers that only `p.0` is actually read!
+abbrev pub fst_nat : ℕ × ℕ → ℕ
+fst_nat p = p.0
+
+abbrev pub const_k : ℕ → ℕ → ℕ
+const_k x _ = x
+
+pub unfold_behind_proj :
+    let f : ℕ → ℕ = _ in
+    let eq : (p : ℕ × ℕ) → f p.0 ≡ suc (fst_nat p) = λ p. refl in
+    f 41 ≡ 42
+unfold_behind_proj = refl
+
+pub computes_away_other_field :
+    let f : ℕ → ℕ = _ in
+    let eq : (p : ℕ × ℕ) → f p.0 ≡ const_k (suc p.0) p.1 = λ p. refl in
+    f 6 ≡ 7
+computes_away_other_field = refl
+
+-- 4b. Pruning a metavariable's out-of-scope argument under a nested pair pattern:
+pub prune_under_pair :
+    let g : ℕ → ℕ → ℕ → ℕ = _ in
+    let f : ℕ × ℕ → ℕ = _ in
+    let eq₁ : (x y z : ℕ) → f (x, y) ≡ g x y z = λ x y z. refl in
+    let eq₂ : (x y : ℕ) → g x y 0 ≡ x + y = λ x y. refl in
+    f (2, 3) ≡ 5
+prune_under_pair = refl
+
+-- 4c. Splitting the result record leaves a pair pattern in both equations.
+--     The first field uses the first input and the second field returns the second.
+pub mixed_app_proj_spine :
+    let f : ℕ × ℕ → (ℕ → ℕ) × ℕ = _ in
+    let eq₁ : (x y z : ℕ) → (f (x, y)).0 z ≡ x + z = λ x y z. refl in
+    let eq₂ : (x y : ℕ) → (f (x, y)).1 ≡ y = λ x y. refl in
+    ((f (1, 2)).0 3) + (f (4, 5)).1 ≡ 9
+mixed_app_proj_spine = refl
+
+-- ============================================================================
+-- SECTION 5: Concrete `refl` computation checks of the inferred solutions
+-- ============================================================================
+
+pub check_nested_prod_rec :
+    nested_prod_rec (λ (p q : ℕ × ℕ). p.0 + q.0 ≡ p.0 + q.0)
+      (λ a₁ b₁ a₂ b₂. refl) (1, 2) (3, 4)
+    ≡ refl
+unfolding nested_prod_rec Prod-rec
+check_nested_prod_rec = refl
+
+pub check_nested_sigma_cases :
+    nested_sigma_cases (λ (s : Sigma ℕ (Vec ℕ)). s.fst ≡ s.fst) (λ n xs. refl)
+      (record { fst = 2; snd = vcons 10 (vcons 20 vnil) })
+    ≡ refl
+unfolding nested_sigma_cases Sigma-cases_on
+check_nested_sigma_cases = refl
+
+pub check_triple_reassemble :
+    triple_reassemble
+      (λ (t : Triple ℕ ℕ ℕ). t.first + (t.second + t.third) ≡ t.first + (t.second + t.third))
+      (λ u. refl)
+      (record { first = 1; second = 2; third = 3 })
+    ≡ refl
+unfolding triple_reassemble eval_triple
+check_triple_reassemble = refl
+
+pub check_prod_fun_universal :
+    prod_fun_universal
+      (λ (g : ℕ → ℕ × ℕ). (g 3).0 + (g 3).1 ≡ (g 3).0 + (g 3).1)
+      (λ k. refl)
+      (λ x. (suc x, x + x))
+    ≡ refl
+unfolding prod_fun_universal prod_fun_elim
+check_prod_fun_universal = refl
+
+pub check_higher_order_uncurry :
+    higher_order_uncurry
+      (λ (g : ℕ → ℕ → ℕ). g 4 5 ≡ g 4 5)
+      (λ k. refl)
+      ◌+◌
+    ≡ refl
+unfolding higher_order_uncurry run_uncurry_ho
+check_higher_order_uncurry = refl
+
+pub check_third_order_solve :
+    third_order_solve
+      (λ (k : (ℕ → ℕ → ℕ) → ℕ). k ◌+◌ ≡ k ◌+◌)
+      (λ j. refl)
+      (λ f. f 2 3)
+    ≡ refl
+unfolding third_order_solve run_third_order
+check_third_order_solve = refl

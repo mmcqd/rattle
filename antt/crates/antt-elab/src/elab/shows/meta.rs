@@ -94,10 +94,22 @@ pub enum BlockReason {
     /// it meets a hole's placeholder, which is never solved: recorded for the goal's report and
     /// otherwise ignored (spec §5.2)
     Hole,
-    /// the flexible side's spine is not distinct variables (after forcing)
+    /// the flexible side's spine is not an invertible pattern (after forcing)
     NotAPattern,
     /// a variable of the spine occurs twice; pruning is not attempted (step 5)
     NonLinear,
+    /// the other side needs a field or whole record that the metavariable only receives partially
+    PartialRecord,
+    /// a λ-argument in the spine does not use one of its binders
+    UnusedPatternBinder,
+    /// a λ-argument in the spine only passes part of one of its binders to the head
+    PartialPatternBinder,
+    /// a binder occurs twice inside a λ-argument of the spine
+    NestedNonLinear,
+    /// an argument inside a λ-argument of the spine names a variable bound outside that λ
+    CapturedInPattern,
+    /// a λ-argument of the spine is headed by its own binder rather than an outer variable
+    BoundHeadInPattern,
     /// a face of the metavariable's own cube does not determine its interior (principle 5)
     UnderFace(String),
     /// more is unfolded here than where the metavariable was made (inside an `unfold … in` that it was made outside of, spec
@@ -305,6 +317,12 @@ impl BlockReason {
             BlockReason::Hole => Stuck::Hole,
             BlockReason::NotAPattern => Stuck::NonPatternSpine,
             BlockReason::NonLinear => Stuck::NonLinear,
+            BlockReason::PartialRecord => Stuck::PartialRecord,
+            BlockReason::UnusedPatternBinder => Stuck::UnusedPatternBinder,
+            BlockReason::PartialPatternBinder => Stuck::PartialPatternBinder,
+            BlockReason::NestedNonLinear => Stuck::NestedNonLinear,
+            BlockReason::CapturedInPattern => Stuck::CapturedInPattern,
+            BlockReason::BoundHeadInPattern => Stuck::BoundHeadInPattern,
             BlockReason::UnderFace(f) => Stuck::UnderFace(f.clone()),
             BlockReason::UnfoldedSince => Stuck::UnfoldedSince,
             BlockReason::Occurs => Stuck::Occurs,

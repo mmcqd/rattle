@@ -473,7 +473,7 @@ fn a_blank_under_binders() {
         "F:18:35: unsolved ?0 in `t`: `_` was not determined\n  \
          to decide it, write: a term of type `ℕ` in place of `_`\n  \
          ⊢ ?0 : ℕ → ℕ → ℕ  (as a function of the variables in scope there)\n  \
-         tried: `?0 a (suc a)` ≟ `a`: the metavariable is applied to something other than distinct variables\n"
+         tried: `?0 a (suc a)` ≟ `a`: the metavariable's arguments do not form a pattern AnTT can invert\n"
     );
 }
 
@@ -685,4 +685,97 @@ fn an_edit_of_an_argument_stands_in_brackets() {
         let edits = Vec::from_iter(open.flat_map(|o| &o.decided_by).map(|it| &*it.edit));
         assert!(edits.contains(&edit), "{body}: {edits:?}");
     }
+}
+
+/// Nested pattern unification reports exact stuck reasons for partial records and uninvertible λ-arguments,
+/// and surfaces rigid scope/occurs errors behind nested patterns.
+#[test]
+fn nested_pattern_diagnostics_name_the_exact_reason() {
+    let (src, c) = check(
+        "partial_rec : ℕ\n\
+         partial_rec = let f : ℕ → ℕ = _ in let e : (p : ℕ × ℕ) → Id {0} ℕ (f p.0) p.1 = λ p. refl in zero\n\n\
+         partial_lam_rec : ℕ\n\
+         partial_lam_rec = let f : (ℕ → ℕ) → ℕ → ℕ = _ in let e : (g : ℕ → ℕ × ℕ) (a : ℕ) → Id {0} ℕ (f (λ x. (g x).0) a) ((g a).1) = λ g a. refl in zero\n\n\
+         unused_binder : ℕ\n\
+         unused_binder = let f : (ℕ → ℕ) → ℕ = _ in let e : (c : ℕ) → Id {0} ℕ (f (λ x. c)) c = λ c. refl in zero\n\n\
+         partial_binder : ℕ\n\
+         partial_binder = let f : (ℕ × ℕ → ℕ × ℕ) → ℕ × ℕ = _ in let e : (g h : ℕ → ℕ) → Id {0} (ℕ × ℕ) (f (λ p. (g p.0, h p.1))) ((g zero, h zero)) = λ g h. refl in zero\n\n\
+         nested_nonlinear : ℕ\n\
+         nested_nonlinear = let f : (ℕ → ℕ) → ℕ → ℕ = _ in let e : (g : ℕ → ℕ → ℕ) (a : ℕ) → Id {0} ℕ (f (λ x. g x x) a) (g a a) = λ g a. refl in zero\n\n\
+         captured_outer : ℕ\n\
+         captured_outer = let f : (ℕ → ℕ) → ℕ → ℕ = _ in let e : (g : ℕ → ℕ → ℕ) (a b : ℕ) → Id {0} ℕ (f (λ x. g x a) b) (g b a) = λ g a b. refl in zero\n\n\
+         bound_head : ℕ\n\
+         bound_head = let f : (ℕ → ℕ) → ℕ = _ in let e : Id {0} ℕ (f (λ x. x)) zero = refl in zero\n\n\
+         scope_in_pair : ℕ\n\
+         scope_in_pair = let f : ℕ × ℕ → ℕ = _ in let e : (x y z : ℕ) → Id {0} ℕ (f (x, y)) z = λ x y z. refl in zero\n\n\
+         occurs_in_pair : ℕ\n\
+         occurs_in_pair = let f : ℕ × ℕ → ℕ = _ in let e : (x y : ℕ) → Id {0} ℕ (f (x, y)) (suc (f (x, y))) = λ x y. refl in zero\n",
+        false,
+    );
+    for (name, needle) in [
+        (
+            "partial_rec",
+            "the other side needs a field or whole record that the metavariable only receives partially",
+        ),
+        (
+            "partial_lam_rec",
+            "the other side needs a field or whole record that the metavariable only receives partially",
+        ),
+        (
+            "unused_binder",
+            "a λ-argument of the metavariable does not use one of its binders",
+        ),
+        (
+            "partial_binder",
+            "a λ-argument of the metavariable only passes part of one of its binders to the head",
+        ),
+        (
+            "nested_nonlinear",
+            "a binder occurs twice inside a λ-argument of the metavariable",
+        ),
+        (
+            "captured_outer",
+            "an argument inside a λ-argument of the metavariable names a variable bound outside that λ",
+        ),
+        (
+            "bound_head",
+            "a λ-argument of the metavariable returns or applies its own binder rather than an outer variable",
+        ),
+    ] {
+        let text = printed(&src, &c, name);
+        assert!(text.contains(needle), "{name}:\n{text}");
+    }
+    let scope_err = decl(&c, "scope_in_pair").errors[0].message.to_string();
+    assert!(scope_err.contains("`z` is not among them"), "{scope_err}");
+    let occurs_err = decl(&c, "occurs_in_pair").errors[0].message.to_string();
+    assert!(
+        occurs_err.contains("would have to contain itself"),
+        "{occurs_err}"
+    );
+}
+
+// An unused Unit binder can be reconstructed. The diagnostic describes what
+// stopped inversion without making a uniqueness claim about the equation.
+#[test]
+fn an_unused_binder_need_not_mean_ambiguity() {
+    let (src, c) = check(
+        "at_unit : ℕ
+at_unit =
+    let f : (Unit {0} → ℕ) → ℕ = _ in
+    let e : (c : ℕ) → Id {0} ℕ (f (λ u. c)) c = λ c. refl in
+    zero
+
+inverse : ℕ
+inverse =
+    let f : (Unit {0} → ℕ) → ℕ = λ h. h tt in
+    let e : (c : ℕ) → Id {0} ℕ (f (λ u. c)) c = λ c. refl in
+    let back : (h : Unit {0} → ℕ) → Id {0} (Unit {0} → ℕ) (λ u. f h) h = λ h. refl in
+    zero
+",
+        false,
+    );
+    assert_eq!(decl(&c, "inverse").status, Status::Admitted);
+    let text = printed(&src, &c, "at_unit");
+    assert!(text.contains("does not use one of its binders"), "{text}");
+    assert!(!text.contains("not uniquely determined"), "{text}");
 }

@@ -114,6 +114,12 @@ wire!(
     enum Stuck {
         NonPatternSpine,
         NonLinear,
+        PartialRecord,
+        UnusedPatternBinder,
+        PartialPatternBinder,
+        NestedNonLinear,
+        CapturedInPattern,
+        BoundHeadInPattern,
         FlexFlex,
         Scope,
         Occurs,

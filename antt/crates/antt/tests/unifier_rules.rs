@@ -30,6 +30,7 @@ modules! {
     levels "Levels"
     lookup "Lookup"
     native "Native"
+    nested_pattern "NestedPattern"
     over_instances "OverInstances"
     pattern "Pattern"
     places "Places"

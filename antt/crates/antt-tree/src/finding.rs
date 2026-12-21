@@ -529,6 +529,12 @@ pub enum Blocked {
     Hole,
     NotAPattern,
     NonLinear,
+    PartialRecord,
+    UnusedPatternBinder,
+    PartialPatternBinder,
+    NestedNonLinear,
+    CapturedInPattern,
+    BoundHeadInPattern,
     UnderFace(Shown),
     UnfoldedSince,
     Occurs,
@@ -542,6 +548,21 @@ pub enum Blocked {
     TypeNotKnown,
     StuckElimination,
     NotInvertible,
+}
+
+impl Blocked {
+    /// True when inversion rejected the metavariable's spine shape before reading the other side.
+    pub fn is_pattern_failure(self) -> bool {
+        matches!(
+            self,
+            Blocked::NotAPattern
+                | Blocked::UnusedPatternBinder
+                | Blocked::PartialPatternBinder
+                | Blocked::NestedNonLinear
+                | Blocked::CapturedInPattern
+                | Blocked::BoundHeadInPattern
+        )
+    }
 }
 
 /// A comparison that still waits at the horizon.
