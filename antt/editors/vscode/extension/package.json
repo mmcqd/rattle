@@ -1,0 +1,281 @@
+{
+  "name": "vscode-antt",
+  "displayName": "AnTT (Cartesian Cubical Type Theory)",
+  "description": "Lean-style InfoView, Agda-mode interactive hole editing, Cubical Boundary Visualizer, Unicode input, and full LSP support for Anthropic's AnTT proof assistant.",
+  "version": "0.1.0",
+  "publisher": "mmcqd",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Other"
+  ],
+  "activationEvents": [
+    "onLanguage:antt"
+  ],
+  "main": "./out/extension.js",
+  "scripts": {
+    "build:ext": "esbuild src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node --sourcemap",
+    "build:webview": "esbuild src/webview/main.ts --bundle --outfile=out/infoview.js --format=iife --platform=browser --sourcemap",
+    "build": "npm run build:ext && npm run build:webview",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.webview.json --noEmit",
+    "test": "node ../scripts/test-hcom.mjs && node ../scripts/test-cubical.mjs && node ../scripts/test-unicode.mjs",
+    "package": "vsce package --no-dependencies"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "antt",
+        "aliases": ["AnTT", "antt"],
+        "extensions": [".antt"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "antt",
+        "scopeName": "source.antt",
+        "path": "./syntaxes/antt.tmLanguage.json"
+      }
+    ],
+    "semanticTokenTypes": [
+      {
+        "id": "interval",
+        "superType": "typeParameter",
+        "description": "Cubical interval dimension variable or endpoint (𝕀, 0, 1)"
+      },
+      {
+        "id": "cofibration",
+        "superType": "keyword",
+        "description": "Cubical cofibration variable or connective (𝔽, ⊤, ⊥, ∧, ∨)"
+      },
+      {
+        "id": "hole",
+        "superType": "macro",
+        "description": "Interactive proof hole (? or {! ... !})"
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "antt",
+        "scopes": {
+          "interval": ["constant.language.antt", "entity.name.type.parameter"],
+          "cofibration": ["keyword.operator.logical", "keyword.control.antt"],
+          "hole": ["invalid.hole.antt", "markup.bold"]
+        }
+      }
+    ],
+    "configuration": {
+      "title": "AnTT",
+      "properties": {
+        "antt.serverPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the `antt` binary (launched as `antt lsp`). Leave empty to auto-detect."
+        },
+        "antt.unicodeInput.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable Agda/Lean-style backslash Unicode input (e.g. \\to → →, \\lam → λ, \\equiv → ≡)."
+        },
+        "antt.infoview.autoOpen": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically open the AnTT InfoView panel when opening an .antt file."
+        },
+        "antt.holes.style": {
+          "type": "string",
+          "enum": ["agda", "question"],
+          "default": "agda",
+          "description": "Hole syntax emitted by Refine, Split, and Helper: 'agda' uses editable {!  !} holes (like Agda-mode), 'question' keeps bare ? holes."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "antt.toggleInfoView",
+        "title": "AnTT: Toggle InfoView",
+        "category": "AnTT",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "antt.load",
+        "title": "AnTT: Load & Expand ? Holes to {!  !}",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.openHole",
+        "title": "AnTT: Open Hole for Editing ({!  !})",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.refine",
+        "title": "AnTT: Refine Hole",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.split",
+        "title": "AnTT: Case Split Variable",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.auto",
+        "title": "AnTT: Auto (Proof Search)",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.solve",
+        "title": "AnTT: Solve Hole(s)",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.helper",
+        "title": "AnTT: Synthesize Helper Function Signature",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.introHcom",
+        "title": "AnTT: Introduce hcom for Boundary",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.normalForm",
+        "title": "AnTT: Normalize Expression",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.normalizeGoal",
+        "title": "AnTT: Normalize Goal Type",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.constraints",
+        "title": "AnTT: Show Waiting Constraints",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.toggleImplicits",
+        "title": "AnTT: Toggle Explicit Implicit Arguments",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.nextHole",
+        "title": "AnTT: Jump to Next Hole",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.prevHole",
+        "title": "AnTT: Jump to Previous Hole",
+        "category": "AnTT"
+      },
+      {
+        "command": "antt.restartServer",
+        "title": "AnTT: Restart Language Server",
+        "category": "AnTT"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "antt.toggleInfoView",
+        "key": "ctrl+shift+enter",
+        "mac": "cmd+shift+enter",
+        "when": "editorLangId == antt"
+      },
+      {
+        "command": "antt.load",
+        "key": "ctrl+c ctrl+l",
+        "when": "editorTextFocus && editorLangId == antt"
+      },
+      {
+        "command": "antt.openHole",
+        "key": "ctrl+c ctrl+o",
+        "when": "editorTextFocus && editorLangId == antt"
+      },
+      {
+        "command": "antt.refine",
+        "key": "ctrl+c ctrl+r",
+        "when": "editorTextFocus && editorLangId == antt"
+      },
+      {
+        "command": "antt.split",
+        "key": "ctrl+c ctrl+c",
+        "when": "editorTextFocus && editorLangId == antt"
+      },
+      {
+        "command": "antt.auto",
+        "key": "ctrl+c ctrl+a",
+        "when": "editorTextFocus && editorLangId == antt"
+      },
+      {
+        "command": "antt.solve",
+        "key": "ctrl+c ctrl+s",
+        "when": "editorTextFocus && editorLangId == antt"
+      },
+      {
+        "command": "antt.helper",
+        "key": "ctrl+c ctrl+h",
+        "when": "editorTextFocus && editorLangId == antt"
+      },
+      {
+        "command": "antt.introHcom",
+        "key": "ctrl+c ctrl+k",
+        "when": "editorTextFocus && editorLangId == antt"
+      },
+      {
+        "command": "antt.normalForm",
+        "key": "ctrl+c ctrl+n",
+        "when": "editorTextFocus && editorLangId == antt"
+      },
+      {
+        "command": "antt.normalizeGoal",
+        "key": "ctrl+c ctrl+g",
+        "when": "editorTextFocus && editorLangId == antt || activeWebviewPanelId == 'anttInfoView'"
+      },
+      {
+        "command": "antt.constraints",
+        "key": "ctrl+c ctrl+=",
+        "when": "editorTextFocus && editorLangId == antt"
+      },
+      {
+        "command": "antt.nextHole",
+        "key": "alt+]",
+        "when": "editorTextFocus && editorLangId == antt"
+      },
+      {
+        "command": "antt.prevHole",
+        "key": "alt+[",
+        "when": "editorTextFocus && editorLangId == antt"
+      },
+      {
+        "command": "antt.nextHole",
+        "key": "ctrl+c ctrl+f",
+        "when": "editorTextFocus && editorLangId == antt"
+      },
+      {
+        "command": "antt.prevHole",
+        "key": "ctrl+c ctrl+b",
+        "when": "editorTextFocus && editorLangId == antt"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "antt.toggleInfoView",
+          "when": "editorLangId == antt",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.0"
+  }
+}

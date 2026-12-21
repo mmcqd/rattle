@@ -62,7 +62,7 @@ You will need [rustup](https://rustup.rs/), which fetches the Rust 1.99 nightly[
 cargo build --release -p antt -p antt-core
 ```
 
-Start with [the primer](docs/primer.md). See [the index](docs/README.md) for the rest of the documentation. [The standard library](lib/README.md) is in `lib/`, `editors/` has grammars for AnTT, and `antt lsp` provides a language server. Files ported from other projects are under `third_party/` and symlinked into the correct locations, so copy folders such as `lib/` with `cp -rL`.
+Start with [the primer](docs/primer.md). See [the index](docs/README.md) for the rest of the documentation. [The standard library](lib/README.md) is in `lib/`, `editors/` has grammars and a [VS Code extension + InfoView](editors/vscode/README.md) for AnTT, and `antt lsp` provides a language server. Files ported from other projects are under `third_party/` and symlinked into the correct locations, so copy folders such as `lib/` with `cp -rL`.
 
 ## Trusted base
 

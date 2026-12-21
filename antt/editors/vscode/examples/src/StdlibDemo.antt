@@ -1,0 +1,28 @@
+-- Real proofs from AnTT's `std` library for interactive cubical proving.
+
+from std.Circle use S¹, base, loop
+from std.Path use conn, refl, ◌∙◌, ◌≡◌
+from std.Torus use T², line₁, line₂, point, square
+
+-- 1. HIT case split (std.Torus): split `t : T²` (`C-c C-c`) with
+--    live boundary propagation into the 2D torus square.
+torus_to_circles : T² → S¹ × S¹
+torus_to_circles t = {!  !}
+
+-- 2. Every proposition is a set (std.HLevel, HoTT Book Lemma 3.3.4):
+--    `+ hcom` (`0 → 1`) unfolds the 2D open-box Net with corner seams.
+prop→set {ℓ} : {A : Type ℓ} → IsProp A → IsSet A
+prop→set h a b p q = λ j i. {!  !}
+
+-- 3. Right unit law of path composition (std.Path):
+--    `+ hcom` (`k → 1`) builds the filler, skipping `k = 0, k = 1`.
+∙_refl {ℓ} : {A : Type ℓ} {a b : A} (p : a ≡ b) → p ∙ refl ≡ p
+∙_refl {a = a} {b = b} p = λ k i. {!  !}
+
+-- 4. 3D deformation cube for `path_j_refl` (std.Path):
+--    Rotate the 3D cube, slice `j = 0 / 1` via the kernel, then
+--    `+ hcom` (`0 → j`) reveals the 3D diagonal face `m = j`.
+deform {ℓ} : {A : Type ℓ} (x : A) (k i j : 𝕀)
+  → A [ k = 0 ↦ conn (refl {a = x}) i j
+      | k = 1 ↦ x | i = 0 ↦ x | i = 1 ↦ x | j = 0 ↦ x ]
+deform x = λ k i j. {!  !}

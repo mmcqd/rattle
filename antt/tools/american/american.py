@@ -85,7 +85,7 @@ STAYS = (
 KEPT = "third_party/|tools/american/"
 # (mathlib/ is the Mathlib library, with its authors' names and spelling)
 LEFT = re.compile(
-    rf"({KEPT}|mathlib/|target/|Cargo\.lock$)|.*(/target/|LICEN[SC]E|COPYING)"
+    rf"({KEPT}|mathlib/|target/|Cargo\.lock$)|.*(/target/|/node_modules/|editors/vscode/extension/out/|LICEN[SC]E|COPYING)"
 )
 # A word. Each part of a name counts alone, and the letter of an escape such as \n isn't part of the next word.
 WORD = re.compile(rf"({STAYS}|\\[nt])|[A-Z]?[a-z]+|[A-Z]+(?![a-z])")

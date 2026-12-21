@@ -68,6 +68,11 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
         "the holes in the demo are its subject",
     ),
     (
+        "editors/vscode/examples",
+        "project_gate.rs, the_editor_examples_check_with_holes, and editors/vscode/scripts/test-server.mjs",
+        "interactive InfoView demo with intentional holes",
+    ),
+    (
         "tools/second-reading/controls",
         "tools/second-reading/run.py, a step of the whole gate",
         "one declaration has a hole on purpose; the others are held to be admitted",
@@ -390,5 +395,22 @@ nat_lit_suc = λ i. suc {!  !}
             .iter()
             .any(|(f, rhs)| f == "i = 1" && (rhs == "suc zero" || rhs == "1")),
         "expected i = 1 ↦ suc zero/1, got {faces:?}"
+    );
+}
+
+/// The interactive tests start with their own unfilled buffer. Also check the examples as shipped.
+#[test]
+fn the_editor_examples_check_with_holes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_antt"))
+        .args(["check", "--no-cache", "--allow-holes"])
+        .arg(root.join("editors/vscode/examples"))
+        .output()
+        .expect("run antt check");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
     );
 }
