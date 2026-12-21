@@ -186,7 +186,7 @@ export function highlightFaceRows(container: HTMLElement, idx: number): void {
     el.classList.toggle("highlighted", Number(el.dataset.faceIdx) === idx);
   });
   container.querySelectorAll<SVGElement>("[data-svg-face]").forEach((el) => {
-    const active = Number(el.getAttribute("data-svg-face")) === idx;
+    const active = idx >= 0 && Number(el.getAttribute("data-svg-face")) === idx;
     if (el.tagName === "polygon") {
       el.setAttribute("fill-opacity", active ? "0.46" : el.getAttribute("data-base-fill") || "0.2");
       el.setAttribute("stroke-width", active ? "2.8" : el.getAttribute("data-base-sw") || "1.6");

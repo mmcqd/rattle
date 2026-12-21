@@ -7,6 +7,7 @@ import {
   esc,
   fmtPos,
   getRootEl,
+  hideTooltip,
   highlightFaceRows,
   postMessage,
   renderInteractiveTerm,
@@ -502,6 +503,9 @@ function renderExtraPanel(): HTMLDivElement | null {
 
 function render(): void {
   const root = getRootEl();
+  // Replacing the hovered face (e.g. on a slice) won't fire mouseleave.
+  hideTooltip();
+  cubicalState.highlightedFaceIdx = -1;
   cubicalState.active3DRedraw = null;
   root.innerHTML = "";
 
@@ -651,7 +655,6 @@ window.addEventListener("message", (ev: MessageEvent<HostToWebviewMessage>) => {
     case "state":
       if (!pinned || msg.force) {
         currentState = msg.state;
-        cubicalState.highlightedFaceIdx = -1;
         cubicalState.stateGeneration += 1;
         cubicalState.sliceCache.clear();
         render();
