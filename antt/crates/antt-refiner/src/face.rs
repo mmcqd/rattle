@@ -17,14 +17,26 @@ use antt_tree::syntax::{Face, List, Tm as Text, TmId};
 use antt_tree::{Finding, Place};
 use antt_values::hash::Map;
 use antt_values::{
-    Binder, BlankId, FIRST_BLANK, Kind, Machine, Name, Node, Ren, Subst, Tag, Tm, Val, View,
+    Binder, BlankId, ConId, FIRST_BLANK, Kind, Labels, Machine, Name, Node, Ren, Subst, Tag, Tm,
+    Val, View,
 };
 use std::rc::Rc;
+
+/// A tube elaborated inside an `hcom` / `com`, recorded so sibling tubes and the cap can carry its face.
+#[derive(Clone, Copy)]
+pub struct HcomTube {
+    pub face: Val,
+    /// Delayed body in the tube's context `(cx, j : 𝕀)`.
+    pub partial: Val,
+    /// Line `j ↦ u` in the enclosing `hcom` context `cx`, evaluated at `r` for the cap.
+    pub line: Val,
+}
 
 #[derive(Default)]
 pub struct State {
     assumed: Vec<Assumed>,
     carried: Vec<(u32, Carried)>,
+    hcom_groups: Vec<Vec<HcomTube>>,
     /// texts under faces; with the face and the place of the note, if the visit passed the text over
     visited: Vec<(TmId, Option<(Shown, Place, Dead)>)>,
 }
@@ -59,11 +71,40 @@ pub enum Carried {
     OfACase(Val, Val, Val),
     /// what is carried so far, at an argument
     At(Val),
+    /// what is carried so far, projected at a record/tuple field
+    Proj(Name),
+    /// what is carried so far, projected via `vproj` onto the `B` side of `vin`
+    VProj([Val; 4]),
+    /// what is carried so far, projected via `cap` onto the cap of `box`
+    Cap {
+        r: Val,
+        s: Val,
+        base: Val,
+        tubes: Val,
+    },
+    /// what is carried so far, projected to field `k` of a matching data constructor
+    ConArg(ConId, u32),
     /// what is carried so far, out of its subtype
     Out,
     /// what is carried so far, at the dimensions of this tuple, and the faces of this extension type there
     Cube(Val, Val),
     Under(Subst),
+    /// outer faces of an `hcom`/`com` restricted to `end` (under `branch` for a tube, or `r = s` for the cap)
+    HcomTarget {
+        outer: u32,
+        branch: Option<Subst>,
+        end: Val,
+    },
+    /// tubes of an `hcom`/`com` evaluated at `r`, carried to the cap
+    HcomCap {
+        group: u32,
+        at: Val,
+    },
+    /// sibling tubes of an `hcom`/`com` (excluding `skip`), carried to a tube
+    HcomSiblings {
+        group: u32,
+        skip: u32,
+    },
 }
 
 /// A term under a face: both as terms, the face, and the partial element.
@@ -1170,10 +1211,48 @@ impl El<'_, '_> {
         self.group_holds(text::HOLE | text::UNFOLD)
     }
 
-    /// One more step of a boundary, where a hole may ask for it.
+    /// Allocates a group slot for an `hcom`/`com`'s tubes so cap and sibling tubes can carry each other's faces.
+    pub fn new_hcom_group(&mut self) -> u32 {
+        let id = self.faces.hcom_groups.len() as u32;
+        self.faces.hcom_groups.push(Vec::new());
+        id
+    }
+
+    /// Records a newly elaborated tube into its `hcom`/`com` group.
+    pub fn push_hcom_tube(&mut self, group: u32, tube: HcomTube) {
+        if let Some(slot) = self.faces.hcom_groups.get_mut(group as usize) {
+            slot.push(tube);
+        }
+    }
+
+    /// One more step of a boundary, where a hole or `unfold … in` may ask for it.
     #[inline]
     pub fn carry(&mut self, faces: u32, step: Carried) -> u32 {
-        let adds = !matches!(step, Carried::At(_) | Carried::Out | Carried::Under(_));
+        let hole_only = matches!(
+            step,
+            Carried::Proj(_)
+                | Carried::VProj(_)
+                | Carried::Cap { .. }
+                | Carried::ConArg(..)
+                | Carried::HcomCap { .. }
+                | Carried::HcomTarget { .. }
+        );
+        if hole_only && !self.group_holds(text::HOLE) {
+            return match step {
+                Carried::HcomTarget { .. } => faces,
+                _ => 0,
+            };
+        }
+        let adds = !matches!(
+            step,
+            Carried::At(_)
+                | Carried::Proj(_)
+                | Carried::VProj(_)
+                | Carried::Cap { .. }
+                | Carried::ConArg(..)
+                | Carried::Out
+                | Carried::Under(_)
+        );
         if !self.carries() || faces == 0 && !adds {
             return faces;
         }
@@ -1188,8 +1267,35 @@ impl El<'_, '_> {
         self.carry(faces, Carried::Face(face, it.partial))
     }
 
+    fn try_proj_carried(&mut self, v: Val, label: Name) -> Option<Val> {
+        let r = match v.tag() == Tag::Cell && self.m.is_put_off(v) {
+            true => v,
+            false => self.m.open(v),
+        };
+        match r.tag() {
+            Tag::Rec => {
+                let labels = self.m.terms.labels(Labels(self.m.aux(r)));
+                labels.contains(&label).then(|| self.m.proj(v, label))
+            }
+            Tag::Cell if self.m.is_put_off(r) => Some(self.m.proj(v, label)),
+            _ if r.neutral() => Some(self.m.proj(v, label)),
+            _ => None,
+        }
+    }
+
     /// The carried faces that can hold, clause by clause, each with its value and the call that it is, or `NONE`.
+    /// For `unfold … in`: skips hole-only projection/composition steps so lifted types stay kernel-valid.
     pub fn carried(&mut self, faces: u32) -> Vec<[Val; 3]> {
+        self.carried_inner(faces, false)
+    }
+
+    /// Like [`Self::carried`], including hole-only projections and `hcom`/`com` cap, sibling, and target faces.
+    pub fn carried_for_holes(&mut self, faces: u32) -> Vec<[Val; 3]> {
+        self.carried_inner(faces, true)
+    }
+
+    fn carried_inner(&mut self, faces: u32, for_holes: bool) -> Vec<[Val; 3]> {
+        self.m.meter.probe();
         let row = |at: u32| Some(self.faces.carried[at.checked_sub(1)? as usize]);
         let steps = Vec::from_iter(std::iter::successors(row(faces), |it| row(it.0)));
         // each clause with its value there; so many of the first wait for the branch in which a proof holds
@@ -1213,6 +1319,153 @@ impl El<'_, '_> {
                         }
                     }
                     partial = 0;
+                }
+                Carried::Proj(label) => {
+                    if !for_holes {
+                        all.clear();
+                        partial = 0;
+                    } else {
+                        for (s, [v, c]) in std::mem::take(&mut all) {
+                            if let Some(pv) = self.try_proj_carried(v, label) {
+                                let pc = match c != Val::NONE {
+                                    true => self.try_proj_carried(c, label).unwrap_or(Val::NONE),
+                                    false => Val::NONE,
+                                };
+                                all.push((s, [pv, pc]));
+                            }
+                        }
+                    }
+                }
+                Carried::VProj([r, left, right, equiv]) => {
+                    if !for_holes {
+                        all.clear();
+                        partial = 0;
+                    } else {
+                        for (s, [v, _]) in std::mem::take(&mut all) {
+                            let [rs, ls, rts, es] =
+                                [r, left, right, equiv].map(|it| self.m.subst(it, s));
+                            let open = self.m.open(v);
+                            let ok = rs == Val::ZERO
+                                || rs == Val::ONE
+                                || open.neutral()
+                                || self.m.kind_of(open) == Some(Kind::VIn);
+                            if ok {
+                                let pv = self.m.vproj(rs, ls, rts, es, v);
+                                all.push((s, [pv, Val::NONE]));
+                            }
+                        }
+                    }
+                }
+                Carried::Cap {
+                    r,
+                    s: end,
+                    base,
+                    tubes,
+                } => {
+                    if !for_holes {
+                        all.clear();
+                        partial = 0;
+                    } else {
+                        for (cl, [v, _]) in std::mem::take(&mut all) {
+                            let [rs, es, bs, ts] =
+                                [r, end, base, tubes].map(|it| self.m.subst(it, cl));
+                            let tubes = self.m.parts(ts);
+                            let open = self.m.open(v);
+                            let ok = rs == es
+                                || Machine::live(tubes).is_some()
+                                || open.neutral()
+                                || self.m.kind_of(open) == Some(Kind::Box);
+                            if ok {
+                                let cv = self.m.cap(rs, es, bs, tubes, v);
+                                all.push((cl, [cv, Val::NONE]));
+                            }
+                        }
+                    }
+                }
+                Carried::ConArg(con, k) => {
+                    if !for_holes {
+                        all.clear();
+                        partial = 0;
+                    } else {
+                        for (s, [v, _]) in std::mem::take(&mut all) {
+                            let open = self.m.open(v);
+                            let field = if Machine::is_literal(open) {
+                                let (c, fields) = self.m.peel(open);
+                                (c == con).then(|| fields.iter().nth(k as usize)).flatten()
+                            } else if let View::Con(c, fields) = self.m.view(open) {
+                                (c == con).then(|| fields.iter().nth(k as usize)).flatten()
+                            } else {
+                                None
+                            };
+                            if let Some(field) = field {
+                                all.push((s, [field, Val::NONE]));
+                            }
+                        }
+                    }
+                }
+                Carried::HcomTarget { outer, branch, end } => {
+                    if for_holes && end != Val::BOT {
+                        for [psi, v, c] in self.carried_inner(outer, true) {
+                            let psi = branch.map_or(psi, |b| self.m.subst(psi, b));
+                            let conj = self.m.cof_and(end, psi);
+                            if conj == Val::BOT {
+                                continue;
+                            }
+                            let (v, c) = match branch {
+                                Some(b) => (
+                                    self.m.subst(v, b),
+                                    c.some().map_or(Val::NONE, |it| self.m.subst(it, b)),
+                                ),
+                                None => (v, c),
+                            };
+                            for es in self.branches(conj) {
+                                let ve = self.m.subst(v, es);
+                                let ce = c.some().map_or(Val::NONE, |it| self.m.subst(it, es));
+                                push_face(self.m, &mut all, es, [ve, ce]);
+                            }
+                        }
+                    }
+                }
+                Carried::HcomCap { group, at } => {
+                    if !for_holes {
+                        all.clear();
+                        partial = 0;
+                    } else {
+                        let len = self
+                            .faces
+                            .hcom_groups
+                            .get(group as usize)
+                            .map_or(0, Vec::len);
+                        for idx in 0..len {
+                            let tube = self.faces.hcom_groups[group as usize][idx];
+                            for bs in self.branches(tube.face) {
+                                let val = self.on_at(tube.line, at, bs);
+                                push_face(self.m, &mut all, bs, [val, Val::NONE]);
+                            }
+                        }
+                    }
+                }
+                Carried::HcomSiblings { group, skip } => {
+                    let len = self
+                        .faces
+                        .hcom_groups
+                        .get(group as usize)
+                        .map_or(0, Vec::len);
+                    let limit = if for_holes {
+                        len
+                    } else {
+                        len.min(skip as usize)
+                    };
+                    for idx in 0..limit {
+                        if idx as u32 == skip {
+                            continue;
+                        }
+                        let tube = self.faces.hcom_groups[group as usize][idx];
+                        for bs in self.branches(tube.face) {
+                            let val = self.on(tube.partial, bs);
+                            push_face(self.m, &mut all, bs, [val, Val::NONE]);
+                        }
+                    }
                 }
                 _ => {
                     for (s, both) in &mut all {
@@ -1248,4 +1501,13 @@ impl El<'_, '_> {
             .map(|(s, [v, call])| [self.m.clause(s), v, call])
             .collect()
     }
+}
+
+/// Inserts `(s, val)` into `all` while maintaining a minimal antichain of carried faces.
+fn push_face(m: &mut Machine, all: &mut Vec<(Subst, [Val; 2])>, s: Subst, val: [Val; 2]) {
+    if all.iter().any(|(was, _)| m.lies_within(s, *was)) {
+        return;
+    }
+    all.retain(|(was, _)| !m.lies_within(*was, s));
+    all.push((s, val));
 }

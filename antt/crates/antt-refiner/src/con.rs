@@ -5,6 +5,7 @@
 
 use crate::call::{Applied, Const, End, Give, Gives, Head, Infers, Leading, Prefix};
 use crate::drive::blames_the_text;
+use crate::face::Carried;
 use crate::fit::LevelArgs;
 use crate::rules::of_a_term;
 use crate::told::blank;
@@ -383,9 +384,10 @@ impl El<'_, '_> {
     /// It is a loop, however long the literal is. None: the text is no such constructor.
     fn chain(&mut self, mut cx: Cx, mut e: TmId, goal: Goal) -> Res<Option<Out>> {
         self.m.meter.probe();
-        let (mut open, mut ty, want) = (Vec::new(), goal.ty, goal.want);
-        let goal = |ty, named| Goal {
+        let (mut open, mut ty, want, mut faces) = (Vec::new(), goal.ty, goal.want, goal.faces);
+        let mk_goal = |ty, named, faces| Goal {
             want: want || named,
+            faces,
             ..Goal::part(ty)
         };
         let mut last = loop {
@@ -409,7 +411,7 @@ impl El<'_, '_> {
                 let Some(&(call, known, _, _, so_far, _)) = open.last() else {
                     return Ok(None);
                 };
-                let (moves, found) = (self.m.moves(), self.check(cx, e, goal(ty, false)));
+                let (moves, found) = (self.m.moves(), self.check(cx, e, mk_goal(ty, false, faces)));
                 break found
                     .map_err(|no| self.in_a_field(cx, (call, e), known, so_far, moves, no))?;
             };
@@ -426,20 +428,26 @@ impl El<'_, '_> {
             );
             let (mut values, mut terms, call, own) =
                 (self.m.params(form).to_vec(), Vec::new(), e, ty);
+            let parent_faces = faces;
             for (k, arg) in self.tree[args].iter().enumerate() {
                 let ArgKind::Explicit(field) = arg.kind else {
                     unreachable!()
                 };
                 (e, ty) = (field, self.m.eval_with(at, &values, info.fields[k]));
+                let field_faces = self.carry(parent_faces, Carried::ConArg(known.con, k as u32));
                 if k + 1 < args.len() {
-                    let (moves, found) =
-                        (self.m.moves(), self.check(cx, e, goal(ty, info.named[k])));
+                    let (moves, found) = (
+                        self.m.moves(),
+                        self.check(cx, e, mk_goal(ty, info.named[k], field_faces)),
+                    );
                     let out = found.map_err(|no| {
                         let so_far = (at, self.m.mk_tuple(values.iter().copied()));
                         self.in_a_field(cx, (call, e), known, so_far, moves, no)
                     })?;
                     values.push(out.val.some().unwrap_or(Val::STAR));
                     terms.push(out.tm);
+                } else {
+                    faces = field_faces;
                 }
             }
             let so_far = (at, self.m.mk_tuple(values));
@@ -870,7 +878,21 @@ impl El<'_, '_> {
             more: &more,
             ..w.gives
         };
-        let body = rest(self, inner, gives, Goal::part(ty))?.tm;
+        let mut faces = goal.faces;
+        for l in cx.depth()..inner.depth() {
+            let x = self.at_level(inner, l).0.val;
+            faces = self.carry(faces, Carried::At(x));
+        }
+        let body = rest(
+            self,
+            inner,
+            gives,
+            Goal {
+                faces,
+                ..Goal::part(ty)
+            },
+        )?
+        .tm;
         let lam = |t, &x| self.m.out().lam(x, Binder::Term, t);
         Ok(Out::term(names.iter().rev().fold(body, lam)))
     }

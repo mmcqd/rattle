@@ -1548,6 +1548,29 @@ impl El<'_, '_> {
         self.jobs_of(run).filter_map(each).collect()
     }
 
+    /// Waiting unification pairs currently blocked directly on blank `b` (for hole boundary harvesting).
+    pub fn waiting_pairs(&self, b: BlankId) -> Vec<crate::unify::Pair> {
+        let mut list = self.m.row(b).waiting;
+        if list == NONE {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut seen = Set::default();
+        while list != NONE {
+            let (job, next) = self.w.links[list as usize];
+            if seen.insert(job) {
+                let it = &self.w.jobs[job as usize];
+                if let Work::Unify(Problem::Pair(pair)) = it.work
+                    && self.w.ons[it.on.0 as usize..it.on.1 as usize].contains(&On::Blank(b))
+                {
+                    out.push(pair);
+                }
+            }
+            list = next;
+        }
+        out
+    }
+
     /// One of the comparisons for which it waited has failed.
     pub fn has_failed(&self, g: BlankId) -> bool {
         let By::Run(run) = self.origin(g).by else {
