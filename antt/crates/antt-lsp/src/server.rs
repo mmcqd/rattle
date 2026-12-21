@@ -7,19 +7,118 @@ use crate::framing::{read_message, write_message};
 use crate::position::LineIndex;
 use antt_ide::{Analysis, DefSite, FrontEnd, ReadFile, Severity, TokenKind};
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::io::{self, BufRead, Write};
+use std::collections::{HashMap, VecDeque};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::sync::mpsc;
 
 /// JSON-RPC error codes the server uses.
 const METHOD_NOT_FOUND: i64 = -32601;
-const INVALID_REQUEST: i64 = -32600;
-const INVALID_PARAMS: i64 = -32602;
+pub const INVALID_REQUEST: i64 = -32600;
+pub const INVALID_PARAMS: i64 = -32602;
 const SERVER_NOT_INITIALIZED: i64 = -32002;
 const INTERNAL_ERROR: i64 = -32603;
 const REQUEST_FAILED: i64 = -32803;
 
 /// A request's failure: the JSON-RPC error code and message.
-type RpcError = (i64, String);
+pub type RpcError = (i64, String);
+
+/// Read-only view of an open document handed to an [`Extension`].
+pub struct DocView<'a> {
+    pub uri: &'a str,
+    pub path: String,
+    pub text: &'a str,
+    pub analysis: &'a dyn Analysis,
+}
+
+/// Access to open documents and re-analysis for an [`Extension`] handling a request.
+pub struct Context<'s, 'f> {
+    server: &'s mut Server<'f>,
+}
+
+impl<'s, 'f> Context<'s, 'f> {
+    /// An analyzed open document identified by `params["textDocument"]["uri"]`.
+    pub fn doc<'a>(&'a self, params: &'a Value) -> Result<DocView<'a>, RpcError> {
+        let uri = params["textDocument"]["uri"]
+            .as_str()
+            .ok_or((INVALID_PARAMS, "missing textDocument.uri".to_owned()))?;
+        let (doc, analysis) = self.server.doc(params)?;
+        Ok(DocView {
+            uri,
+            path: uri_to_path(uri),
+            text: &doc.text,
+            analysis,
+        })
+    }
+
+    /// Like [`Self::doc`], ensuring an analysis that covers `params["position"]`.
+    pub fn doc_at<'a>(
+        &'a mut self,
+        params: &'a Value,
+    ) -> Result<Option<(DocView<'a>, u32)>, RpcError> {
+        let uri = params["textDocument"]["uri"]
+            .as_str()
+            .ok_or((INVALID_PARAMS, "missing textDocument.uri".to_owned()))?;
+        let Some((doc, analysis, offset)) = self.server.doc_at(params)? else {
+            return Ok(None);
+        };
+        Ok(Some((
+            DocView {
+                uri,
+                path: uri_to_path(uri),
+                text: &doc.text,
+                analysis,
+            },
+            offset,
+        )))
+    }
+
+    /// Like [`Self::doc_at`], for requests carrying a byte `offset` directly (e.g. `codeAction`).
+    pub fn doc_at_offset<'a>(
+        &'a mut self,
+        uri: &'a str,
+        offset: u32,
+    ) -> Result<Option<DocView<'a>>, RpcError> {
+        let Some((doc, analysis)) = self.server.doc_at_offset(uri, offset)? else {
+            return Ok(None);
+        };
+        Ok(Some(DocView {
+            uri,
+            path: uri_to_path(uri),
+            text: &doc.text,
+            analysis,
+        }))
+    }
+
+    /// Raw text of an open document, whether analyzed or not.
+    pub fn text(&self, uri: &str) -> Result<&str, RpcError> {
+        self.server
+            .docs
+            .get(uri)
+            .map(|d| d.text.as_str())
+            .ok_or((INVALID_REQUEST, format!("{uri} is not open")))
+    }
+
+    /// Re-analyzes every open document (e.g. after toggling display options) and returns fresh
+    /// `textDocument/publishDiagnostics` notifications.
+    pub fn reanalyze_all(&mut self) -> Vec<Value> {
+        self.server.reanalyze_all()
+    }
+}
+
+/// Language-specific LSP requests served alongside the core protocol loop.
+pub trait Extension {
+    /// Extra entries merged into `initialize`'s `capabilities` object.
+    fn capabilities(&self) -> Value;
+    /// Handles a request not served by the core loop (`completion`, `codeAction`, `$/…`).
+    /// Returning `None` falls through to `MethodNotFound`. On `Ok((result, notifications))`,
+    /// `result` is sent as the RPC response and `notifications` follow it.
+    fn handle(
+        &mut self,
+        method: &str,
+        params: &Value,
+        ctx: &mut Context<'_, '_>,
+    ) -> Option<Result<(Value, Vec<Value>), RpcError>>;
+}
 
 /// Why a document's text arrives ([`Server::update`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,6 +145,7 @@ struct Document {
 
 pub struct Server<'f> {
     front_ends: &'f [&'f dyn FrontEnd],
+    extension: Option<&'f mut dyn Extension>,
     docs: HashMap<String, Document>,
     initialized: bool,
     shutdown: bool,
@@ -98,7 +198,189 @@ pub fn run(
     output: &mut impl Write,
     front_ends: &[&dyn FrontEnd],
 ) -> io::Result<bool> {
-    let mut server = Server::new(front_ends);
+    run_server(input, output, Server::new(front_ends))
+}
+
+/// Like [`run`], with a language-specific [`Extension`] serving additional LSP and custom requests.
+pub fn run_with(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    front_ends: &[&dyn FrontEnd],
+    extension: &mut dyn Extension,
+) -> io::Result<bool> {
+    run_server(input, output, Server::with_extension(front_ends, extension))
+}
+
+/// Like [`run_with`], reading framed messages on a background reader thread and discarding
+/// superseded `textDocument/didChange` notifications for the same document whenever a newer
+/// change is already queued ahead of any request, save, close, or exit.
+pub fn run_coalescing(
+    input: impl Read + Send + 'static,
+    output: &mut impl Write,
+    front_ends: &[&dyn FrontEnd],
+    extension: Option<&mut dyn Extension>,
+) -> io::Result<bool> {
+    let (tx, rx) = mpsc::channel::<Inbound>();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(input);
+        loop {
+            match read_message(&mut reader) {
+                Ok(Some(body)) => match serde_json::from_slice::<Value>(&body) {
+                    Ok(v) => {
+                        if tx.send(Inbound::Msg(v)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        if tx
+                            .send(Inbound::BadJson(format!("parse error: {e}")))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                },
+                Ok(None) => {
+                    let _ = tx.send(Inbound::Eof);
+                    break;
+                }
+                Err(e) => {
+                    let _ = tx.send(Inbound::IoErr(e));
+                    break;
+                }
+            }
+        }
+    });
+
+    let mut server = match extension {
+        Some(ext) => Server::with_extension(front_ends, ext),
+        None => Server::new(front_ends),
+    };
+    let mut queue: VecDeque<Inbound> = VecDeque::new();
+    loop {
+        if queue.is_empty() {
+            match rx.recv() {
+                Ok(item) => queue.push_back(item),
+                Err(_) => break,
+            }
+        }
+        while let Ok(item) = rx.try_recv() {
+            queue.push_back(item);
+        }
+        let Some(item) = queue.pop_front() else {
+            break;
+        };
+        let msg = match item {
+            Inbound::Eof => break,
+            Inbound::IoErr(e) => return Err(e),
+            Inbound::BadJson(err_msg) => {
+                let err = error_response(Value::Null, -32700, &err_msg);
+                write_message(output, &err)?;
+                continue;
+            }
+            Inbound::Msg(v) => v,
+        };
+        if is_superseded_change(&msg, &queue) {
+            continue;
+        }
+        if let Some(shutdown) = dispatch_message(&mut server, output, msg)? {
+            return Ok(shutdown);
+        }
+    }
+    Ok(server.shutdown)
+}
+
+pub(crate) enum Inbound {
+    Msg(Value),
+    BadJson(String),
+    IoErr(io::Error),
+    Eof,
+}
+
+/// Returns `true` when `msg` is a `textDocument/didChange` notification whose document already
+/// has a newer `didChange` queued before any request, `didSave`, `didClose`, or `exit`.
+pub(crate) fn is_superseded_change(msg: &Value, queue: &VecDeque<Inbound>) -> bool {
+    if msg.get("method").and_then(Value::as_str) != Some("textDocument/didChange") {
+        return false;
+    }
+    let Some(uri) = msg["params"]["textDocument"]["uri"].as_str() else {
+        return false;
+    };
+    for next in queue {
+        let Inbound::Msg(nv) = next else {
+            break;
+        };
+        if nv.get("id").is_some() {
+            break;
+        }
+        match nv.get("method").and_then(Value::as_str) {
+            Some("textDocument/didChange")
+                if nv["params"]["textDocument"]["uri"].as_str() == Some(uri)
+                    && nv["params"]["contentChanges"]
+                        .as_array()
+                        .and_then(|a| a.last())
+                        .and_then(|c| c.get("text"))
+                        .and_then(Value::as_str)
+                        .is_some() =>
+            {
+                return true;
+            }
+            Some("textDocument/didSave" | "textDocument/didClose")
+                if nv["params"]["textDocument"]["uri"].as_str() == Some(uri) =>
+            {
+                break;
+            }
+            Some("exit") => break,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn dispatch_message(
+    server: &mut Server<'_>,
+    output: &mut impl Write,
+    msg: Value,
+) -> io::Result<Option<bool>> {
+    if msg.get("method").and_then(Value::as_str) == Some("exit") {
+        return Ok(Some(server.shutdown));
+    }
+    // one message's failure — a panic anywhere below, the checker included — costs that
+    // message, not the editor session: a request gets InternalError; a notification has nothing to
+    // answer, so the editor is asked to show the words
+    let id = msg.get("id").cloned();
+    let outs = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| server.handle(msg))) {
+        Ok(outs) => outs,
+        Err(p) => {
+            let what = p
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| p.downcast_ref::<&str>().copied())
+                .unwrap_or("(no message)");
+            log(format_args!("antt lsp: internal error (panic): {what}"));
+            match id {
+                Some(id) => vec![error_response(
+                    id,
+                    INTERNAL_ERROR,
+                    &format!("internal error: {what}"),
+                )],
+                None => vec![show_error(&format!(
+                    "antt lsp: internal error: {what}. That is a bug in the tool, not a mistake in your source. What the editor shows of the file may be out of date until its next change"
+                ))],
+            }
+        }
+    };
+    for out in outs {
+        write_message(output, &out)?;
+    }
+    Ok(None)
+}
+
+fn run_server(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    mut server: Server<'_>,
+) -> io::Result<bool> {
     while let Some(body) = read_message(input)? {
         let msg: Value = match serde_json::from_slice(&body) {
             Ok(v) => v,
@@ -108,47 +390,47 @@ pub fn run(
                 continue;
             }
         };
-        if msg.get("method").and_then(Value::as_str) == Some("exit") {
-            return Ok(server.shutdown);
-        }
-        // one message's failure — a panic anywhere below, the checker included — costs that
-        // message, not the editor session: a request gets InternalError; a notification has nothing to
-        // answer, so the editor is asked to show the words
-        let id = msg.get("id").cloned();
-        let outs = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            server.handle(msg)
-        })) {
-            Ok(outs) => outs,
-            Err(p) => {
-                let what = p
-                    .downcast_ref::<String>()
-                    .map(String::as_str)
-                    .or_else(|| p.downcast_ref::<&str>().copied())
-                    .unwrap_or("(no message)");
-                log(format_args!("antt lsp: internal error (panic): {what}"));
-                match id {
-                    Some(id) => vec![error_response(
-                        id,
-                        INTERNAL_ERROR,
-                        &format!("internal error: {what}"),
-                    )],
-                    None => vec![show_error(&format!(
-                        "antt lsp: internal error: {what}. That is a bug in the tool, not a mistake in your source. What the editor shows of the file may be out of date until its next change"
-                    ))],
-                }
-            }
-        };
-        for out in outs {
-            write_message(output, &out)?;
+        if let Some(shutdown) = dispatch_message(&mut server, output, msg)? {
+            return Ok(shutdown);
         }
     }
     Ok(server.shutdown)
+}
+
+/// Restores `server.extension` on scope exit, including panic unwind.
+struct RestoreExtension<'a, 'f> {
+    server: &'a mut Server<'f>,
+    ext: Option<&'f mut dyn Extension>,
+}
+
+impl Drop for RestoreExtension<'_, '_> {
+    fn drop(&mut self) {
+        if let Some(ext) = self.ext.take() {
+            self.server.extension = Some(ext);
+        }
+    }
 }
 
 impl<'f> Server<'f> {
     pub fn new(front_ends: &'f [&'f dyn FrontEnd]) -> Server<'f> {
         Server {
             front_ends,
+            extension: None,
+            docs: HashMap::new(),
+            initialized: false,
+            shutdown: false,
+            looked: None,
+            look_every: std::time::Duration::from_secs(1),
+        }
+    }
+
+    pub fn with_extension(
+        front_ends: &'f [&'f dyn FrontEnd],
+        extension: &'f mut dyn Extension,
+    ) -> Server<'f> {
+        Server {
+            front_ends,
+            extension: Some(extension),
             docs: HashMap::new(),
             initialized: false,
             shutdown: false,
@@ -213,7 +495,36 @@ impl<'f> Server<'f> {
             "textDocument/hover" => self.hover(&params),
             "textDocument/definition" => self.definition(&params),
             "textDocument/formatting" => self.formatting(&params),
-            _ => Err((METHOD_NOT_FOUND, format!("no such method: {method}"))),
+            _ => {
+                let mut guard = RestoreExtension {
+                    server: self,
+                    ext: None,
+                };
+                guard.ext = guard.server.extension.take();
+                let handled = if let Some(ext) = guard.ext.as_deref_mut() {
+                    ext.handle(
+                        method,
+                        &params,
+                        &mut Context {
+                            server: guard.server,
+                        },
+                    )
+                } else {
+                    None
+                };
+                drop(guard);
+                if let Some(outcome) = handled {
+                    return match outcome {
+                        Ok((v, mut notes)) => {
+                            let mut out = vec![json!({"jsonrpc": "2.0", "id": id, "result": v})];
+                            out.append(&mut notes);
+                            out
+                        }
+                        Err((code, msg)) => vec![error_response(id, code, &msg)],
+                    };
+                }
+                Err((METHOD_NOT_FOUND, format!("no such method: {method}")))
+            }
         };
         vec![match result {
             Ok(v) => json!({"jsonrpc": "2.0", "id": id, "result": v}),
@@ -272,19 +583,27 @@ impl<'f> Server<'f> {
 
     fn capabilities(&self) -> Value {
         let legend: Vec<&str> = TokenKind::ALL.iter().map(|k| token_type_name(*k)).collect();
+        let mut caps = json!({
+            "positionEncoding": "utf-16",
+            // `save` is what makes an editor send didSave at all
+            "textDocumentSync": {"openClose": true, "change": 1, "save": true},
+            "hoverProvider": true,
+            "definitionProvider": true,
+            "documentFormattingProvider": true,
+            "semanticTokensProvider": {
+                "legend": {"tokenTypes": legend, "tokenModifiers": []},
+                "full": true
+            }
+        });
+        if let Some(ext) = &self.extension
+            && let (Some(dst), Some(src)) = (caps.as_object_mut(), ext.capabilities().as_object())
+        {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
         json!({
-            "capabilities": {
-                "positionEncoding": "utf-16",
-                // `save` is what makes an editor send didSave at all
-                "textDocumentSync": {"openClose": true, "change": 1, "save": true},
-                "hoverProvider": true,
-                "definitionProvider": true,
-                "documentFormattingProvider": true,
-                "semanticTokensProvider": {
-                    "legend": {"tokenTypes": legend, "tokenModifiers": []},
-                    "full": true
-                }
-            },
+            "capabilities": caps,
             "serverInfo": {"name": "antt", "version": env!("CARGO_PKG_VERSION")}
         })
     }
@@ -410,12 +729,26 @@ impl<'f> Server<'f> {
         &mut self,
         params: &Value,
     ) -> Result<Option<(&Document, &dyn Analysis, u32)>, RpcError> {
-        let Some((doc, analysis)) = self.doc_or_none(params)? else {
+        let Some((doc, _)) = self.doc_or_none(params)? else {
             return Ok(None);
         };
         let at = Self::offset(doc, params)?;
-        let far = !analysis.answers_at(at);
         let uri = params["textDocument"]["uri"].as_str().expect("it is open");
+        Ok(self.doc_at_offset(uri, at)?.map(|(d, a)| (d, a, at)))
+    }
+
+    fn doc_at_offset(
+        &mut self,
+        uri: &str,
+        at: u32,
+    ) -> Result<Option<(&Document, &dyn Analysis)>, RpcError> {
+        let Some(doc) = self.docs.get(uri) else {
+            return Err((INVALID_REQUEST, format!("{uri} is not open")));
+        };
+        let Some(analysis) = doc.analysis.as_deref() else {
+            return Ok(None);
+        };
+        let far = !analysis.answers_at(at);
         let doc = self.docs.get_mut(uri).expect("it is open");
         if far && !doc.asked.as_ref().is_some_and(|it| it.answers_at(at)) {
             let path = uri_to_path(uri);
@@ -424,7 +757,37 @@ impl<'f> Server<'f> {
             doc.asked = f.map(|f| analyzed(*f, (&path, &doc.text), (at, true), last));
         }
         let analysis = if far { &doc.asked } else { &doc.analysis };
-        Ok(analysis.as_deref().map(|it| (&*doc, it, at)))
+        Ok(analysis.as_deref().map(|it| (&*doc, it)))
+    }
+
+    fn reanalyze_all(&mut self) -> Vec<Value> {
+        let uris: Vec<String> = self.docs.keys().cloned().collect();
+        let mut out = Vec::new();
+        for uri in uris {
+            let Some(doc) = self.docs.get_mut(&uri) else {
+                continue;
+            };
+            let path = uri_to_path(&uri);
+            let Some(front_end) = self.front_ends.iter().find(|f| f.handles(&path, &doc.text))
+            else {
+                continue;
+            };
+            // Drop stale session arenas before building the fresh analysis so we do not hold
+            // multiple full arenas live concurrently.
+            doc.analysis = None;
+            doc.asked = None;
+            let text = doc.text.clone();
+            let analysis = analyzed(*front_end, (&path, &text), (0, false), None);
+            out.push(publish_diagnostics(
+                &uri,
+                diagnostics_json(&uri, &text, analysis.as_ref(), &[]),
+            ));
+            if let Some(d) = self.docs.get_mut(&uri) {
+                d.analysis = Some(analysis);
+                d.said_changed.clear();
+            }
+        }
+        out
     }
 
     fn offset(doc: &Document, params: &Value) -> Result<u32, RpcError> {
@@ -597,7 +960,7 @@ impl<'f> Server<'f> {
 /// and went on from ([`Analysis::caught`]), at the top of the document, since it has no place of its own; then the entries for
 /// `changed` ([`Analysis::changed_files`]). `ImportChanged`: one at each import, and one shared entry for the
 /// modules with no import there. `ProjectChanged`: the project file.
-fn diagnostics_json(
+pub fn diagnostics_json(
     uri: &str,
     text: &str,
     analysis: &dyn Analysis,
