@@ -1,0 +1,114 @@
+-- Showcase of carried hole boundaries and waiting face-constraint harvesting,
+-- drawn from AnTT's `std` library (`Torus`, `Path`, `Sip`, `Univalence`,
+-- `Circle.LoopSpace`, `Int`).
+--
+-- Inspect with `antt check --allow-holes examples/boundary-holes/src/BoundaryDemo.antt`.
+
+from std.Circle use S¹, base, loop
+from std.Circle.LoopSpace use Helix, decode_square, int_loop, suc_equiv
+from std.Equiv use ◌≃◌
+from std.Int use pos, pred-suc, pred_ℤ, ℤ
+from std.Nat use ℕ, suc
+from std.Path use Path, PathP, Singl, conn, path_j, refl, ◌≡◌
+from std.Sip use RawMonoid, RawMonoidEquiv, RawMonoidStr
+from std.Torus use T², line₁, line₂, point, square
+from std.Univalence use ua
+
+-- 1. Torus equivalence `T² ≃ S¹ × S¹` (std.Torus) — product projection
+--    Hole 1 sees: i=0 ↦ base | i=1 ↦ base | j=0 ↦ loop i | j=1 ↦ loop i  (→ loop i)
+--    Hole 2 sees: i=0 ↦ loop j | i=1 ↦ loop j | j=0 ↦ base | j=1 ↦ base  (→ loop j)
+t2c : T² → S¹ × S¹
+t2c point = (base, base)
+t2c (line₁ i) = (loop i, base)
+t2c (line₂ j) = (base, loop j)
+t2c (square i j) = ({!  !}, {!  !})
+
+-- 2. Contractibility of singletons (std.Path) — dependent Σ projection
+--    Hole 1 sees: i=0 ↦ x | i=1 ↦ y
+--    Hole 2 sees: i=0 ↦ refl j | i=1 ↦ p j | j=0 ↦ x | j=1 ↦ ?0 p i
+singl_contr : {A : Type 0} {x y : A} (p : x ≡ y) → Path (Singl x) (x, refl) (y, p)
+singl_contr p = λ i. ({!  !}, λ j. {!  !})
+
+-- 3. Structure Identity Principle (std.Sip) — dependent record over `ua e`
+--    `ε`   sees: i=0 ↦ A.1.ε   | i=1 ↦ B.1.ε
+--    `◌·◌` sees: i=0 ↦ A.1.◌·◌ | i=1 ↦ B.1.◌·◌
+monoid_over : (A B : RawMonoid {0}) (e : A.0 ≃ B.0)
+  → RawMonoidEquiv A B e
+  → PathP (λ i. RawMonoidStr (ua e i)) A.1 B.1
+monoid_over A B e h = λ i. record { ε = {!  !}; ◌·◌ = {!  !} }
+
+-- 4. Univalence `ua-glue_op₂` (std.Univalence) — `vin` (`VProj`) & `hcom`
+--    `glue_op_vin`: `Carried::VProj` projects `i=0 ↦ e.0 (f a b)` and `i=1 ↦ g a b` from `PathP`.
+--    `glue_op_hcom`: inside `hcom 1 0 (g (vproj i a e) (vproj i b e))`:
+--      tube `i=0` sees `j=1 ↦ g (e.0 a) (e.0 b) | j=0 ↦ e.0 (f a b)`
+--      tube `i=1` sees `j=1 ↦ g a b | j=0 ↦ g a b`
+glue_op_vin : {A B : Type 0} (e : A ≃ B) {f : A → A → A} {g : B → B → B}
+  → ((x y : A) → e.0 (f x y) ≡ g (e.0 x) (e.0 y))
+  → PathP (λ i. ua e i → ua e i → ua e i) f g
+glue_op_vin e {f = f} h = λ i a b. vin i (f a b) {!  !}
+
+glue_op_hcom : {A B : Type 0} (e : A ≃ B) {f : A → A → A} {g : B → B → B}
+  → ((x y : A) → e.0 (f x y) ≡ g (e.0 x) (e.0 y))
+  → PathP (λ i. ua e i → ua e i → ua e i) f g
+glue_op_hcom e {f = f} {g = g} h = λ i a b.
+  vin i (f a b)
+    (hcom 1 0 (g (vproj i a e) (vproj i b e))
+      [ i = 0 ↦ j. {!  !}
+      | i = 1 ↦ j. {!  !}
+      ])
+
+-- 5. Loop space of the circle `π₁(S¹) ≃ ℤ` (std.Circle.LoopSpace)
+--    5a. `decode_sq_step` — symbolic `hcom 0 i`:
+--        cap hole sees: j=0 ↦ base | j=1 ↦ ?1 | i=0 ↦ int_loop (pos n) j
+--        tube j=1 sees: k=0 ↦ ?0 | i=k ↦ loop i
+--    5b. `decode_loop` — 4-sided `hcom` in a HIT clause:
+--        tube i=0 sees: k=0 ↦ int_loop (pred_ℤ (suc_equiv.0 y)) j
+--                     | k=1 ↦ int_loop y j
+--                     | j=0 ↦ base | j=1 ↦ base
+decode_sq_step : (n : ℕ) (i j : 𝕀)
+  → S¹ [ i = 0 ↦ int_loop (pos n) j | i = 1 ↦ int_loop (pos (suc n)) j | j = 0 ↦ base | j = 1 ↦ loop i ]
+decode_sq_step n = λ i j. hcom 0 i {!  !}
+  [ j = 0 ↦ _. base
+  | j = 1 ↦ k. {!  !}
+  ]
+
+decode_loop : (x : S¹) → Helix x → base ≡ x
+decode_loop base = int_loop
+decode_loop (loop i) = λ y j. hcom 0 1 (decode_square (vproj i y suc_equiv) i j)
+  [ j = 0 ↦ _. base
+  | j = 1 ↦ _. loop i
+  | i = 0 ↦ k. {!  !}
+  | i = 1 ↦ _. int_loop y j
+  ]
+
+-- 6. Computation rule of `J` (`path_j_refl`, std.Path) — heterogeneous `com`
+--    tube k=0 sees: i=0 ↦ d | i=1 ↦ path_j P d refl
+--    tube k=1 sees: i=0 ↦ d | i=1 ↦ d
+deform : {A : Type 0} (x : A) (k i j : 𝕀)
+  → A [ k = 0 ↦ conn (refl {a = x}) i j | k = 1 ↦ x | i = 0 ↦ x | i = 1 ↦ x | j = 0 ↦ x ]
+deform x = λ k i j.
+  hcom 0 j x [ k = 0 ↦ m. conn (refl {a = x}) i m | k = 1 ↦ _. x | i = 0 ↦ _. x | i = 1 ↦ _. x ]
+
+j_refl : {A : Type 0} {x : A} (P : (y : A) → x ≡ y → Type 0) (d : P x refl) → path_j P d refl ≡ d
+unfolding deform
+j_refl {x = x} P d = λ k. com 0 1 (i. P (deform x k i 1) λ j. deform x k i j) d
+  [ k = 0 ↦ i. {!  !}
+  | k = 1 ↦ i. {!  !}
+  ]
+
+-- 7. Nested data constructors (`ConArg`) & `box` (`Cap` + waiting face harvesting)
+--    `pos_path`: peels `pos` and `suc` → hole sees `i=0 ↦ m | i=1 ↦ n`
+--    `box_cap`:  `Cap` gives `j=0 ↦ coe 1 0 ... u`, waiting constraint harvesting gives `i=0 ↦ coe 1 0 ... u`
+pos_path : {m n : ℕ} → m ≡ n → Path ℤ (pos (suc m)) (pos (suc n))
+pos_path p = λ i. pos (suc {!  !})
+
+box_cap : {A : Type 0} (u : A) (i j : 𝕀)
+  → hcom 0 1 A [ i = 0 ↦ _. A ] [ j = 0 ↦ ([ i = 0 ↦ u ], coe 1 0 (_. A) u) ]
+box_cap {A = A} u = λ i j. ([ i = 0 ↦ u ], {!  !})
+
+-- 8. Standalone waiting face-constraint harvesting
+--    `f` has type `(i : 𝕀) → A [ ]` (no boundary of its own), yet the hole
+--    inherits `i=0 ↦ x | i=1 ↦ y` from the later `refl` equations.
+line_with_ends : {A : Type 0} (x y : A)
+  → (f : (i : 𝕀) → A [ ]) × (f 0 ≡ x) × (f 1 ≡ y)
+line_with_ends x y = (λ i. {!  !}, refl, refl)

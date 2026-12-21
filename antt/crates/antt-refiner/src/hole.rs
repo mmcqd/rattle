@@ -8,10 +8,10 @@ use crate::text::Rule;
 use crate::wait::Role;
 use crate::{Called, Cx, El, Goal, Out, Res, Sort, told};
 use antt_tree::finding::parts::BinderSort;
-use antt_tree::finding::{BlankOrigin, CannotInfer, ExpectedType, Thing};
+use antt_tree::finding::{BlankOrigin, CannotInfer, ExpectedType, Shown, Thing};
 use antt_tree::made::{Hole, HoleIs};
 use antt_tree::syntax::{Arg, ArgKind, Marks, Tm as Text, TmId};
-use antt_values::{BlankId, Entry, Kind, Name, Val, View};
+use antt_values::{BlankId, Entry, Kind, Machine, Name, Ren, Subst, Val, View};
 
 impl El<'_, '_> {
     /// 𝕀, 𝔽 or `[φ]`, as it stands.
@@ -56,22 +56,171 @@ impl El<'_, '_> {
             made.found_again.extend(found.map(|it| (blank, it)));
             // (the faces of the goal's own type are read off that type)
             let whole = ty;
+            let mut sub_depth = 0u32;
+            let mut own_clauses: Vec<Subst> = Vec::new();
             while let View::Sub(base, phi, u) = el.m.view(ty) {
                 faces = el.carry(faces, Carried::Out);
-                if ty != whole {
+                if ty == whole {
+                    own_clauses.extend(el.branches(phi));
+                } else {
                     faces = el.carry(faces, Carried::Face(phi, u));
                 }
+                sub_depth += 1;
                 ty = el.m.open(base);
             }
-            let each = el.carried(faces).into_iter().map(|[phi, v, call]| {
+            let mut entries: Vec<(Subst, (Shown, Shown, Option<Shown>))> = Vec::new();
+            for [phi, v, call] in el.carried_for_holes(faces) {
                 let s = el.branches(phi)[0];
-                let ty = el.m.subst(ty, s);
+                let ty_s = el.m.subst(ty, s);
                 let call = call.some().map(|it| el.show(cx, it));
-                (el.show(cx, phi), el.show_at(cx, v, ty), call)
-            });
-            let carried = Vec::from_iter(each);
+                entries.push((s, (el.show(cx, phi), el.show_at(cx, v, ty_s), call)));
+            }
+            // Recover additional face equations `?b Δ (i = 0/1, j = k, φ = ⊤) = rhs`
+            // from waiting unification constraints blocked directly on `b`.
+            el.harvest_face_constraints(cx, b, ty, sub_depth, &own_clauses, &mut entries);
+            let carried: Vec<_> = entries.into_iter().map(|(_, entry)| entry).collect();
             el.goals_boundary(b).map(|it| it.splice(..0, carried));
         });
+    }
+
+    /// Inspects waiting unification constraints blocked directly on hole `b` for face equations
+    /// `?b Δ (i = 0/1, j = k, φ = ⊤) = rhs`, merging any newly discovered faces into `entries`.
+    fn harvest_face_constraints(
+        &mut self,
+        cx: Cx,
+        b: BlankId,
+        base_ty: Val,
+        sub_depth: u32,
+        own_clauses: &[Subst],
+        entries: &mut Vec<(Subst, (Shown, Shown, Option<Shown>))>,
+    ) {
+        let pairs = self.waiting_pairs(b);
+        if pairs.is_empty() {
+            return;
+        }
+        let own = self.m.row(b).cx;
+        let is_hole = |m: &mut Machine, mut v: Val| -> Option<(Val, u32)> {
+            let mut outs = 0u32;
+            loop {
+                v = m.open(v);
+                match m.view(v) {
+                    View::Blank(id, _) if id == b => return Some((v, outs)),
+                    View::OutS(inner) => {
+                        outs += 1;
+                        v = inner;
+                    }
+                    _ => return None,
+                }
+            }
+        };
+        for pair in pairs {
+            let (head, outs, rhs) = if let Some((h, outs)) = is_hole(self.m, pair.a) {
+                if is_hole(self.m, pair.b).is_some() {
+                    continue;
+                }
+                (h, outs, pair.b)
+            } else if let Some((h, outs)) = is_hole(self.m, pair.b) {
+                (h, outs, pair.a)
+            } else {
+                continue;
+            };
+            let at = self.m.place_of(head);
+            if at.lv != own.env.lv {
+                continue;
+            }
+            let shared = self.m.count(self.m.common(own.env.list, at.list));
+            let prefix = shared.min(pair.depth);
+            let mut ren = Ren::own(own);
+            ren.env = at.list;
+            ren.prefix = prefix;
+            ren.src = pair.depth;
+            ren.dst = own.depth;
+            ren.occurs = Some(b);
+            ren.bars = Some(Vec::new());
+            ren.stamp = self.m.stamp();
+            let placed = self.m.placed(b, at.list, prefix);
+            let entries_at = self.m.entries_at(own, placed.iter().map(|it| it.0));
+            let mut phi = Val::TOP;
+            let mut ok = true;
+            for ((to, x), entry) in placed.into_iter().zip(entries_at) {
+                if !matches!(entry, Entry::Var | Entry::Dim | Entry::Cof) {
+                    continue;
+                }
+                let x = self.m.open(x);
+                let x = self.m.force(x);
+                let eq = match entry {
+                    Entry::Dim => match x {
+                        Val::ZERO | Val::ONE => Some(self.m.cof_eq(Val::dim(to), x)),
+                        _ => match self.m.view(x) {
+                            View::Dim(l) if l < ren.prefix => {
+                                if self.m.entry_at(own, l) != Entry::Dim {
+                                    ok = false;
+                                    break;
+                                }
+                                (l != to).then(|| self.m.cof_eq(Val::dim(to), Val::dim(l)))
+                            }
+                            View::Dim(_) => self
+                                .m
+                                .send(&mut ren, x, to)
+                                .map(|first| self.m.cof_eq(Val::dim(to), Val::dim(first))),
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        },
+                    },
+                    Entry::Cof if x == Val::TOP => Some(Val::cof_var(to)),
+                    Entry::Var | Entry::Cof => match self.m.view(x) {
+                        View::Var(l) | View::CofVar(l)
+                            if l >= ren.prefix && self.m.send(&mut ren, x, to).is_none() =>
+                        {
+                            None
+                        }
+                        _ => {
+                            ok = false;
+                            break;
+                        }
+                    },
+                    _ => None,
+                };
+                if let Some(c) = eq {
+                    phi = self.m.cof_and(phi, c);
+                    if phi == Val::BOT {
+                        break;
+                    }
+                }
+            }
+            if !ok || phi == Val::TOP || phi == Val::BOT {
+                continue;
+            }
+            let read = self
+                .m
+                .read_at(&ren, rhs, pair.ty.unwrap_or(Val::NONE), pair.depth);
+            let _ = self.m.guards_met();
+            let Ok(tm) = read else {
+                continue;
+            };
+            for s in self.branches(phi) {
+                if own_clauses.iter().any(|&was| self.m.lies_within(s, was))
+                    || entries.iter().any(|&(was, _)| self.m.lies_within(s, was))
+                {
+                    continue;
+                }
+                entries
+                    .retain(|&(was, ref shown)| shown.2.is_some() || !self.m.lies_within(was, s));
+                let face_cx = self.face(cx, s);
+                let mut val = self.eval(face_cx, tm);
+                for _ in 0..sub_depth.saturating_sub(outs) {
+                    val = self.m.out_s(val);
+                }
+                let ty_s = self.m.subst(base_ty, s);
+                let clause_val = self.m.clause(s);
+                entries.push((
+                    s,
+                    (self.show(cx, clause_val), self.show_at(cx, val, ty_s), None),
+                ));
+            }
+        }
     }
 
     /// Holes beneath stand at none of these levels.

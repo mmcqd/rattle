@@ -5,6 +5,7 @@
 
 use crate::ahead::Needs;
 use crate::drive::{blames_the_text, emptied};
+use crate::face::Carried;
 use crate::fit::{At, Call, LevelArgs, Slot};
 use crate::hover::{self, Noted};
 use crate::rules::of_a_term;
@@ -1424,10 +1425,23 @@ impl El<'_, '_> {
             _ => None,
         };
         let want = s.reads || c.is_named(p);
-        let goal = if want {
-            Goal::wanted(dom)
-        } else {
-            Goal::part(dom)
+        let faces = match (s.end, c.con) {
+            (End::Check(end_goal), Some(con)) if !c.short && end_goal.faces != 0 => {
+                let (_, data, con_def, _) = self.m.con_of(con);
+                if con_def.dims == 0 {
+                    p.checked_sub(data.params.len()).map_or(0, |k| {
+                        self.carry(end_goal.faces, Carried::ConArg(con, k as u32))
+                    })
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        };
+        let goal = Goal {
+            want,
+            faces,
+            ..Goal::part(dom)
         };
         let out = match (slot.is, sort) {
             (At::Text(e), Some(BinderSort::Interval)) => self.dim(cx, e)?,

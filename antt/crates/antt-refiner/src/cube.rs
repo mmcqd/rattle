@@ -3,7 +3,7 @@
 
 //! Dimensions, cofibrations and cubical terms (s4 §4.8).
 
-use crate::face::{Carried, Meeting};
+use crate::face::{Carried, HcomTube, Meeting};
 use crate::hover::Noted;
 use crate::wait::{Speaks, Until};
 use crate::{Called, Cx, El, Goal, Named, Out, Res, told};
@@ -206,7 +206,7 @@ impl<'h> El<'_, 'h> {
             Text::Sys(faces) => self.check_system(cx, e, faces, goal),
             Text::Hcom { .. } => self.hcom(cx, e, goal),
             Text::Com { .. } => Ok(self.com(cx, e, Some(goal))?.0),
-            _ => self.at_its_head(cx, e, goal.ty, move |el| el.vin(cx, e, goal.ty)),
+            _ => self.at_its_head(cx, e, goal.ty, move |el| el.vin(cx, e, goal)),
         }
     }
 
@@ -230,21 +230,61 @@ impl<'h> El<'_, 'h> {
         cx: Cx,
         (former, tubes): (Former, List<Tube>),
         line: Val,
-        (r, cap): (Val, Val),
+        (r, s_end, cap): (Val, Val, Val),
+        (outer_faces, group): (u32, Option<u32>),
         mut goal: Goal,
     ) -> Res<Vec<[Tm; 2]>> {
         let mut pieces = Vec::new();
         let (repeated, j) = (former == Former::Hcom, Val::dim(cx.depth()));
-        goal.faces = 0;
-        if self.carries() {
+        let base_faces = if self.carries() {
             let (start, cap) = (self.m.cof_eq(j, r), self.m.mk(Kind::Delay, 0, [cap]));
-            goal.faces = self.carry(0, Carried::Face(start, cap));
-        }
-        for tube in &self.tree[tubes] {
+            self.carry(0, Carried::Face(start, cap))
+        } else {
+            0
+        };
+        for (idx, tube) in self.tree[tubes].iter().enumerate() {
             let (phi, at) = (self.cof(cx, tube.cof, tube.at)?, self.tree.at(tube.body));
             let (inner, _) = self.bind(cx, Called::Var(tube.dim), Val::INTERVAL);
             let ty = move |el: &mut El, s| el.on_at(line, j, s);
-            let u = self.check_under(inner, phi.val, tube.body, Dead::Term, &ty, goal)?;
+            goal.faces = match group {
+                Some(g) => self.carry(
+                    base_faces,
+                    Carried::HcomSiblings {
+                        group: g,
+                        skip: idx as u32,
+                    },
+                ),
+                None => base_faces,
+            };
+            let outer_assumed = self.ambient(inner).assumed;
+            let u = self.under(
+                inner,
+                phi.val,
+                tube.body,
+                Dead::Term,
+                &ty,
+                goal,
+                &mut |el, cx, mut goal| {
+                    if el.group_holds(crate::text::HOLE) && outer_faces != 0 {
+                        let branch = (el.ambient(cx).assumed != outer_assumed)
+                            .then(|| el.assumed(cx).next().map(|a| a.clause))
+                            .flatten();
+                        let end = el.m.cof_eq(j, s_end);
+                        let end = branch.map_or(end, |b| el.m.subst(end, b));
+                        if end != Val::BOT {
+                            goal.faces = el.carry(
+                                goal.faces,
+                                Carried::HcomTarget {
+                                    outer: outer_faces,
+                                    branch,
+                                    end,
+                                },
+                            );
+                        }
+                    }
+                    el.check(cx, tube.body, goal)
+                },
+            )?;
             let this = self.m.line_in(cx.k.env, u);
             let start = Meeting::Cap(former, r);
             self.agree((cx, at), phi.val, start, repeated, &mut |el, s| {
@@ -259,7 +299,16 @@ impl<'h> El<'_, 'h> {
                 (&what, repeated),
                 &ty,
             )?;
-            goal.faces = self.carry_last(goal.faces, Val::TOP, &pieces);
+            if let (Some(g), Some(last)) = (group, pieces.last()) {
+                self.push_hcom_tube(
+                    g,
+                    HcomTube {
+                        face: last.face,
+                        partial: last.partial,
+                        line: this,
+                    },
+                );
+            }
         }
         Ok(pieces.iter().map(|it| it.row).collect())
     }
@@ -276,6 +325,32 @@ impl<'h> El<'_, 'h> {
         self.m.out().named(node, &[name])
     }
 
+    /// Allocates an `hcom`/`com` tube group and builds the cap's carried boundary chain for holes.
+    fn hcom_cap_faces(&mut self, outer: u32, r: Val, s: Val) -> (Option<u32>, u32) {
+        if !self.carries() {
+            return (None, 0);
+        }
+        let g = self.new_hcom_group();
+        if !self.group_holds(crate::text::HOLE) {
+            return (Some(g), 0);
+        }
+        let mut f = self.carry(0, Carried::HcomCap { group: g, at: r });
+        if outer != 0 {
+            let end = self.m.cof_eq(r, s);
+            if end != Val::BOT {
+                f = self.carry(
+                    f,
+                    Carried::HcomTarget {
+                        outer,
+                        branch: None,
+                        end,
+                    },
+                );
+            }
+        }
+        (Some(g), f)
+    }
+
     /// `hcom` against a type (s4 §4.8).
     fn hcom(&mut self, cx: Cx, e: TmId, goal: Goal) -> Res<Out> {
         let Text::Hcom { r, s, cap, tubes } = self.tree[e] else {
@@ -286,15 +361,29 @@ impl<'h> El<'_, 'h> {
             let expected = self.show(cx, goal.ty);
             return Err(KernelRejected::HcomInAPretype { expected }.at(self.tree.at(e)));
         }
+        let outer_faces = goal.faces;
+        let (group, cap_faces) = self.hcom_cap_faces(outer_faces, r.val, s.val);
         let want = !tubes.is_empty();
-        let goal = Goal {
+        let cap_goal = Goal {
+            want,
+            faces: cap_faces,
+            ..goal
+        };
+        let cap = self.check(cx, cap, cap_goal)?;
+        let line = self.m.mk(Kind::Delay, 0, [goal.ty]);
+        let tube_goal = Goal {
             want,
             faces: 0,
             ..goal
         };
-        let cap = self.check(cx, cap, goal)?;
-        let line = self.m.mk(Kind::Delay, 0, [goal.ty]);
-        let rows = self.tubes(cx, (Former::Hcom, tubes), line, (r.val, cap.val), goal)?;
+        let rows = self.tubes(
+            cx,
+            (Former::Hcom, tubes),
+            line,
+            (r.val, s.val, cap.val),
+            (outer_faces, group),
+            tube_goal,
+        )?;
         let a = self.quote(cx, goal.ty);
         Ok(Out::term(self.composition(
             [r.tm, s.tm, a, cap.tm],
@@ -343,12 +432,26 @@ impl<'h> El<'_, 'h> {
             };
             self.same_types(cx, self.tree.at(e), [end, goal.ty], true, lands)?;
         }
-        let goal = Goal {
+        let outer_faces = goal.map_or(0, |g| g.faces);
+        let (group, cap_faces) = self.hcom_cap_faces(outer_faces, r.val, s.val);
+        let cap_goal = Goal {
+            want: !tubes.is_empty(),
+            faces: cap_faces,
+            ..Goal::part(start)
+        };
+        let cap = self.check(cx, cap, cap_goal)?;
+        let tube_goal = Goal {
             want: !tubes.is_empty(),
             ..Goal::part(start)
         };
-        let cap = self.check(cx, cap, goal)?;
-        let mut rows = self.tubes(cx, (Former::Com, tubes), line, (r.val, cap.val), goal)?;
+        let mut rows = self.tubes(
+            cx,
+            (Former::Com, tubes),
+            line,
+            (r.val, s.val, cap.val),
+            (outer_faces, group),
+            tube_goal,
+        )?;
         let (here, tube) = (cx.k, self.m.assume(cx.k, Val::INTERVAL).0);
         let to = self.m.weaken(At { tm: s.tm, cx: here }, tube);
         let moved = self.m.weaken_under(At { tm: a.tm, cx: here }, 1, tube);
@@ -531,7 +634,8 @@ impl<'h> El<'_, 'h> {
         parts
     }
 
-    fn vin(&mut self, cx: Cx, e: TmId, ty: Val) -> Res<Out> {
+    fn vin(&mut self, cx: Cx, e: TmId, outer: Goal) -> Res<Out> {
+        let ty = outer.ty;
         let (Text::Vin([r, a, b]), head) = (self.tree[e], self.m.former(ty)) else {
             unreachable!()
         };
@@ -552,9 +656,16 @@ impl<'h> El<'_, 'h> {
             };
             return Err(it.at(self.tree.at(r)));
         }
-        let goal = Goal::wanted(right);
-        let (v, zero) = (self.check(cx, b, goal)?, self.m.cof_eq(i, Val::ZERO));
-        let u = self.check_under(cx, zero, a, Dead::InAV, &|el, s| el.on(left, s), goal)?;
+        let b_goal = Goal {
+            faces: self.carry(outer.faces, Carried::VProj([i, left, right, equiv])),
+            ..Goal::wanted(right)
+        };
+        let (v, zero) = (self.check(cx, b, b_goal)?, self.m.cof_eq(i, Val::ZERO));
+        let a_goal = Goal {
+            faces: outer.faces,
+            ..Goal::wanted(right)
+        };
+        let u = self.check_under(cx, zero, a, Dead::InAV, &|el, s| el.on(left, s), a_goal)?;
         let part = self.m.delay_in(cx.k.env, u);
         let at = self.tree.at(b);
         self.agree((cx, at), zero, Meeting::Vin, true, &mut |el, s| {
@@ -651,16 +762,35 @@ impl<'h> El<'_, 'h> {
     }
 
     /// A pair against a composite type (s4 §4.8).
-    pub fn check_box(&mut self, cx: Cx, e: TmId, parts: List<TmId>, ty: Val) -> Res<Out> {
+    pub fn check_box(&mut self, cx: Cx, e: TmId, parts: List<TmId>, outer: Goal) -> Res<Out> {
+        let ty = outer.ty;
         let &[sides, cap] = &self.tree[parts] else {
             let components = parts.len() as u32;
             return Err(TypeMismatch::TupleAtACompositeType { components }.at(self.tree.at(e)));
         };
         let [r, s, base] = [0, 1, 3].map(|k| self.m.part(ty, k));
-        let tubes = self.m.parts(ty).from(4).to_vec();
-        let tubes = tubes.as_chunks::<2>().0;
-        let goal = Goal::wanted(base);
-        let a = self.check(cx, cap, goal)?;
+        let tubes_vec = self.m.parts(ty).from(4).to_vec();
+        let cap_faces = match outer.faces != 0 && self.group_holds(crate::text::HOLE) {
+            true => {
+                let tubes_val = self.m.mk_tuple(tubes_vec.iter().copied());
+                self.carry(
+                    outer.faces,
+                    Carried::Cap {
+                        r,
+                        s,
+                        base,
+                        tubes: tubes_val,
+                    },
+                )
+            }
+            false => 0,
+        };
+        let tubes = tubes_vec.as_chunks::<2>().0;
+        let cap_goal = Goal {
+            faces: cap_faces,
+            ..Goal::wanted(base)
+        };
+        let a = self.check(cx, cap, cap_goal)?;
         let (([from, to, over], lines), whole) = (self.composite_terms(cx, ty), self.tree.at(e));
         // each with the number of its tube and its face
         let face = |(&[val, _], &[tm, _]): (&[Val; 2], &[Tm; 2])| Out { tm, val };
@@ -696,6 +826,10 @@ impl<'h> El<'_, 'h> {
             false => self.visits(sides, None),
         }
         let mut pieces = Vec::new();
+        let mut side_goal = Goal {
+            faces: outer.faces,
+            ..Goal::wanted(base)
+        };
         let again = texts.len() > 1 && texts.iter().all(|it| it.2 == sides);
         let first = self.next_assumed();
         for (nth, &(k, face, text)) in texts.iter().enumerate() {
@@ -705,7 +839,7 @@ impl<'h> El<'_, 'h> {
                 true => self.one_reading(cx, [nth, texts.len(), first]),
                 false => cx,
             };
-            let read = |el: &mut Self| el.check_under(here, phi, text, Dead::Term, &of, goal);
+            let read = |el: &mut Self| el.check_under(here, phi, text, Dead::Term, &of, side_goal);
             let u = match again {
                 true => self.until_it_ends(read),
                 false => read(self),
@@ -740,6 +874,7 @@ impl<'h> El<'_, 'h> {
             let row = [face, Out::term(u)];
             let what = (&Meeting::SidesOfAPair as &dyn Fn(_) -> _, true);
             self.meets_earlier((cx, whole, Val::TOP), &mut pieces, row, what, &of)?;
+            side_goal.faces = self.carry_last(side_goal.faces, Val::TOP, &pieces);
         }
         let side = |(k, &[phi, b]): (usize, &[Tm; 2])| {
             let own = texts.iter().zip(&pieces).filter(|it| it.0.0 == k);

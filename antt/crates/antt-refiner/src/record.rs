@@ -4,6 +4,7 @@
 //! Tuples, records, projections and updates (s4 §4.5, §4.6).
 
 use crate::call::Infers;
+use crate::face::Carried;
 use crate::hover::Noted;
 use crate::lam::Part;
 use crate::wait::{On, Role, Speaks, Until};
@@ -357,6 +358,7 @@ impl<'h> El<'_, 'h> {
         &mut self,
         (cx, e): (Cx, TmId),
         s: Shape<'h>,
+        outer_faces: u32,
         mut one: impl FnMut(&mut Self, usize, Goal) -> Res<Res<Out>>,
     ) -> Res<Res<Out>> {
         let named = self.m.named_later(s.tele);
@@ -366,6 +368,7 @@ impl<'h> El<'_, 'h> {
         for (k, (&a, want)) in s.tele.iter().zip(named).enumerate() {
             let (ty, ahead) = (self.m.eval_in(at, a), self.field_row(s, k).1);
             let read = wrong.is_empty() || self.first_open(ty).is_none();
+            let faces = self.carry(outer_faces, Carried::Proj(s.names[k]));
             let found = match read {
                 true => Some(one(
                     self,
@@ -373,6 +376,7 @@ impl<'h> El<'_, 'h> {
                     Goal {
                         want,
                         ahead,
+                        faces,
                         ..Goal::part(ty)
                     },
                 )?),
@@ -411,7 +415,7 @@ impl<'h> El<'_, 'h> {
         let (at, head) = (self.tree.at(e), self.m.former(goal.ty));
         let Some(s) = self.shape(head) else {
             if self.m.kind_of(head) == Some(Kind::HComType) {
-                return self.check_box(cx, e, parts, head);
+                return self.check_box(cx, e, parts, Goal { ty: head, ..goal });
             }
             return Err(match self.open_or_shown(cx, goal.ty) {
                 Ok(undetermined) => ExpectedRecord::TupleAtAnOpenType { undetermined }.at(at),
@@ -428,7 +432,7 @@ impl<'h> El<'_, 'h> {
         match order.filter(|it| it.len() == parts.len()) {
             Some(order) => {
                 self.may_be_built(s, at)?;
-                self.fields((cx, e), s, |el, k, goal| {
+                self.fields((cx, e), s, goal.faces, |el, k, goal| {
                     Ok(el.check(cx, el.tree[parts][order[k]], goal))
                 })?
             }
@@ -540,7 +544,7 @@ impl<'h> El<'_, 'h> {
         if let Some(refusal) = s.declared.and_then(|_| wrong(self, missing)) {
             return Err(refusal);
         }
-        let out = self.fields((cx, e), s, |el, k, goal| match given[k] {
+        let out = self.fields((cx, e), s, goal.faces, |el, k, goal| match given[k] {
             Some((label, text)) => {
                 el.hover(cx, || Noted::Label(label, goal.ty));
                 Ok(el.check(cx, text, goal))
@@ -559,14 +563,14 @@ impl<'h> El<'_, 'h> {
         fields: List<(Label, TmId)>,
         goal: Goal,
     ) -> Res<Out> {
-        let (head, ty) = (self.m.former(goal.ty), goal.ty);
+        let (head, ty, faces) = (self.m.former(goal.ty), goal.ty, goal.faces);
         let go = move |el: &mut El| {
             let old = el.check(cx, r, Goal::wanted(ty))?;
-            el.update(cx, e, (old, ty), fields)
+            el.update(cx, e, (old, ty), fields, faces)
         };
         match self.headed_by_a_blank(head) {
             true if self.infers(r) != Infers::No => {
-                let (out, found) = self.synth_update(cx, e, r, fields, false)?;
+                let (out, found) = self.synth_update_in(cx, e, r, fields, false, faces)?;
                 self.meet(cx, e, out, found, goal)
             }
             true => self.at_its_head(cx, e, ty, go),
@@ -583,10 +587,22 @@ impl<'h> El<'_, 'h> {
         fields: List<(Label, TmId)>,
         states: bool,
     ) -> Res<(Out, Val)> {
+        self.synth_update_in(cx, e, r, fields, states, 0)
+    }
+
+    fn synth_update_in(
+        &mut self,
+        cx: Cx,
+        e: TmId,
+        r: TmId,
+        fields: List<(Label, TmId)>,
+        states: bool,
+        faces: u32,
+    ) -> Res<(Out, Val)> {
         let (old, ty) = self.synth(cx, r, true)?;
         let (old, ty) = self.unwrapped(cx, self.tree.at(r), old, ty)?;
         let out = self.at_its_head(cx, e, ty, move |el| {
-            let new = el.update(cx, e, (old, ty), fields)?;
+            let new = el.update(cx, e, (old, ty), fields, faces)?;
             if !states {
                 return Ok(new);
             }
@@ -602,6 +618,7 @@ impl<'h> El<'_, 'h> {
         e: TmId,
         (old, ty): (Out, Val),
         fields: List<(Label, TmId)>,
+        faces: u32,
     ) -> Res<Out> {
         let open = move |el: &mut El| {
             let noted = el.told.hovers.len();
@@ -611,7 +628,7 @@ impl<'h> El<'_, 'h> {
         };
         let (at, until) = (self.tree.at(e), Until::Asked(Box::new(open)));
         self.wait(cx, ty, at, until, Speaks::Refuses, move |el, _| {
-            el.update_now(cx, e, (old, ty), fields)
+            el.update_now(cx, e, (old, ty), fields, faces)
         })
     }
 
@@ -642,6 +659,7 @@ impl<'h> El<'_, 'h> {
         e: TmId,
         (old, ty): (Out, Val),
         fields: List<(Label, TmId)>,
+        faces: u32,
     ) -> Res<Out> {
         let each = |&(label, text): &(Label, TmId)| {
             let way = self
@@ -675,7 +693,7 @@ impl<'h> El<'_, 'h> {
             root = inner;
         }
         if let Node::Var(_) = self.m.node(root) {
-            return self.given_anew((cx, e), (old, ty), given, "");
+            return self.given_anew((cx, e), (old, ty), given, "", faces);
         }
         let (name, stated) = (Name(0), self.quote(cx, ty));
         let inner = self.define(cx, Called::Hint(name), ty, old.val);
@@ -683,7 +701,7 @@ impl<'h> El<'_, 'h> {
             tm: self.m.out().var(0),
             ..old
         };
-        let new = self.given_anew((inner, e), (x, ty), given, "")?;
+        let new = self.given_anew((inner, e), (x, ty), given, "", faces)?;
         Ok(Out::term(self.m.out().let_in(name, stated, old.tm, new.tm)))
     }
 
@@ -694,6 +712,7 @@ impl<'h> El<'_, 'h> {
         (old, ty): (Out, Val),
         given: Vec<Given>,
         under: &str,
+        faces: u32,
     ) -> Res<Out> {
         self.m.meter.probe();
         let (at, head) = (self.tree.at(e), self.m.former(ty));
@@ -728,7 +747,7 @@ impl<'h> El<'_, 'h> {
             return Err(TypeMismatch::FieldGivenTwice { field }.at(it.at));
         }
         let changed = Vec::from_iter(each.iter().map(|it| !it.is_empty()));
-        self.fields((cx, e), s, |el, k, goal| {
+        self.fields((cx, e), s, faces, |el, k, goal| {
             let inside = std::mem::take(&mut each[k]);
             if let [(way, label, text)] = &inside[..]
                 && way.is_empty()
@@ -747,7 +766,7 @@ impl<'h> El<'_, 'h> {
                 let path = |el: &Self, k| format!("{under}{}", el.m.text_of(s.names[k]));
                 let new = if in_part {
                     let under = path(el, k) + ".";
-                    el.given_anew((cx, e), (kept, was), inside, &under)?
+                    el.given_anew((cx, e), (kept, was), inside, &under, goal.faces)?
                 } else {
                     kept
                 };
