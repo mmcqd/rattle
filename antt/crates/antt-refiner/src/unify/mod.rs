@@ -118,7 +118,7 @@ type C<'c, 'a, 'h> = Conv<'c, 'h, El<'a, 'h>>;
 const A_LOOK: u64 = 1 << 14;
 
 /// In the order of the words that a pair carries; the first two are conversion's.
-const REASONS: [Blocked; 15] = {
+const REASONS: [Blocked; 21] = {
     use Blocked::*;
     [
         TypeNotKnown,
@@ -126,6 +126,12 @@ const REASONS: [Blocked; 15] = {
         Hole,
         NotAPattern,
         NonLinear,
+        PartialRecord,
+        UnusedPatternBinder,
+        PartialPatternBinder,
+        NestedNonLinear,
+        CapturedInPattern,
+        BoundHeadInPattern,
         UnfoldedSince,
         Occurs,
         Scope,
@@ -641,7 +647,13 @@ fn not_solved(
         // (where it stands at a term, its fields would stand there too, so that it helps other pairs at most)
         let at_a_term = |c: &mut C| {
             let found = solve::invert(c, spine, j.cx.depth, stage);
-            stage < Stage::Last && found.is_err_and(|why| why == word(Blocked::NotAPattern))
+            stage < Stage::Last
+                && found.is_err_and(|why| {
+                    REASONS
+                        .get(why as usize)
+                        .copied()
+                        .is_some_and(Blocked::is_pattern_failure)
+                })
         };
         let due = (j.cx.late || !alike || one(c)) && !a_hole && !at_a_term(c);
         if due && record::split(c.host, spine) {

@@ -79,9 +79,12 @@ impl Found {
             return;
         };
         match at {
-            _ if inverse.sees_some_of(c, l) => {
+            _ if inverse.repeated.contains(&l) => {
                 self.why = Blocked::NonLinear;
                 self.stays |= at >= At::InCases && inverse.has_no_place_for(l);
+            }
+            _ if inverse.sees_some_of(l) => {
+                self.why = Blocked::PartialRecord;
             }
             At::InCases | At::Read => self.rigid = Some(Some(l)),
             At::NotFollowed if !self.doubtful.contains(&x) => self.doubtful.push(x),
@@ -371,7 +374,7 @@ impl Found {
             match c.view(x) {
                 View::Var(level) | View::Dim(level) | View::CofVar(level) => {
                     self.flexible(c, id, x);
-                    pattern &= entry == Entry::Var && !inverse.sees_some_of(c, level);
+                    pattern &= entry == Entry::Var && !inverse.sees_some_of(level);
                     variables.push(l);
                 }
                 _ => self.work.push((x, Val::NONE, d, At::Unread)),

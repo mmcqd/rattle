@@ -4194,10 +4194,22 @@ pub struct OwnRow {
 /// `BlockReason` by the report's names).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stuck {
-    /// the flexible side's spine is not distinct variables
+    /// the flexible side's spine is not an invertible pattern
     NonPatternSpine,
     /// a spine variable occurs twice
     NonLinear,
+    /// the other side needs a field or whole record that the metavariable only receives partially
+    PartialRecord,
+    /// a λ-argument in the spine does not use one of its binders
+    UnusedPatternBinder,
+    /// a λ-argument in the spine only passes part of one of its binders to the head
+    PartialPatternBinder,
+    /// a binder occurs twice inside a λ-argument of the spine
+    NestedNonLinear,
+    /// an argument inside a λ-argument of the spine names a variable bound outside that λ
+    CapturedInPattern,
+    /// a λ-argument of the spine is headed by its own binder rather than an outer variable
+    BoundHeadInPattern,
     FlexFlex,
     Scope,
     Occurs,
@@ -6931,9 +6943,32 @@ pub fn constraint_text(c: &ConstraintRef) -> String {
 pub fn stuck_words(s: &Stuck) -> String {
     match s {
         Stuck::NonPatternSpine => {
-            "the metavariable is applied to something other than distinct variables".into()
+            "the metavariable's arguments do not form a pattern AnTT can invert".into()
         }
         Stuck::NonLinear => "a variable occurs twice among the metavariable's arguments".into(),
+        Stuck::PartialRecord => {
+            "the other side needs a field or whole record that the metavariable only receives partially"
+                .into()
+        }
+        Stuck::UnusedPatternBinder => {
+            "a λ-argument of the metavariable does not use one of its binders"
+                .into()
+        }
+        Stuck::PartialPatternBinder => {
+            "a λ-argument of the metavariable only passes part of one of its binders to the head"
+                .into()
+        }
+        Stuck::NestedNonLinear => {
+            "a binder occurs twice inside a λ-argument of the metavariable".into()
+        }
+        Stuck::CapturedInPattern => {
+            "an argument inside a λ-argument of the metavariable names a variable bound outside that λ"
+                .into()
+        }
+        Stuck::BoundHeadInPattern => {
+            "a λ-argument of the metavariable returns or applies its own binder rather than an outer variable"
+                .into()
+        }
         Stuck::FlexFlex => "both sides are undetermined".into(),
         Stuck::Scope => "the other side mentions a variable the metavariable may not use, under something not yet determined".into(),
         Stuck::Occurs => "the other side mentions the metavariable itself, under something not yet determined".into(),

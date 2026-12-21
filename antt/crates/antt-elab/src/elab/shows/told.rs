@@ -278,7 +278,7 @@ pub(crate) fn tell<'a>(
         let met = it.why == Blocked::Hole && it.on.iter().any(a_hole);
         let mut on = it.on.clone();
         // (the head, which is listed behind its arguments, is what is to be written)
-        if it.why == Blocked::NotAPattern && !on.is_empty() {
+        if it.why.is_pattern_failure() && !on.is_empty() {
             on.rotate_right(1);
         }
         on.retain(|on| (!some || inside(on) || !a_hole(on)) && !(alone && stands(on)));
@@ -2608,6 +2608,12 @@ impl<'t, 'a, 'g, 'v> Teller<'t, 'a, 'g, 'v> {
             Blocked::Hole => BlockReason::Hole,
             Blocked::NotAPattern => BlockReason::NotAPattern,
             Blocked::NonLinear => BlockReason::NonLinear,
+            Blocked::PartialRecord => BlockReason::PartialRecord,
+            Blocked::UnusedPatternBinder => BlockReason::UnusedPatternBinder,
+            Blocked::PartialPatternBinder => BlockReason::PartialPatternBinder,
+            Blocked::NestedNonLinear => BlockReason::NestedNonLinear,
+            Blocked::CapturedInPattern => BlockReason::CapturedInPattern,
+            Blocked::BoundHeadInPattern => BlockReason::BoundHeadInPattern,
             Blocked::UnderFace(_) => BlockReason::UnderFace(
                 "a face that did not hold where the blank was written".into(),
             ),
