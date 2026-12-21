@@ -7,29 +7,49 @@ slide₁ : east_first  ≡ diagonal
 slide₂ : north_first ≡ diagonal
 ```
 
-I use **+ hcom** to make `diagonal i` the cap, compose from `1 → 0`, and hold both endpoints at `point`. **Net** unfolds the box. The cap sits in the middle and the goal supplies the outer edges.
+I use **+ hcom** to compose from `k = 1` to `k = 0`. In **Net**, the starting face (AnTT’s *cap*) sits in the middle, labeled `diagonal i`. The goal fixes the outer edges. I’ve filled the two constant sides with `point`.
 
-![VS Code with two open hcom tubes. The unfolded net places east_first on the left, diagonal in the center, and north_first on the right.](screenshots/hcom-net.png)
+![Two open holes in the proof of commute alongside the unfolded hcom. The diagonal lies between east_first and north_first.](screenshots/hcom-net.png)
 
-**Both holes have type `T²`.** Click a side to jump to its hole, then choose **Face**. The squares keep their orientation from the net. Follow the `k` arrows from the outside in.
+**Both holes have type `T²`. Which slide goes on the right?** Click a side to jump to its hole, then choose **Face**. The squares keep their orientation from the net, so both `k` arrows point toward the diagonal.
 
-<a href="screenshots/east-first.png"><img width="49%" alt="Left tube, j = 0. Increasing k takes east_first i to diagonal i, with both endpoints fixed at point." src="screenshots/east-first.png"></a> <a href="screenshots/north-first.png"><img width="49%" alt="Right tube, j = 1. Increasing k takes north_first i to diagonal i, with both endpoints fixed at point." src="screenshots/north-first.png"></a>
+<img width="49%" alt="Left side at j = 0. The k arrow runs right from east_first i to diagonal i." src="screenshots/east-first.png"> <img width="49%" alt="Right side at j = 1. The k arrow runs left from north_first i to diagonal i." src="screenshots/north-first.png">
 
-With the left hole open, AnTT can only [partially check `slide₁ k i` on the right](screenshots/partial-check.png). You can already rule it out. At `k = 0` it gives `east_first i`, and the right edge requires `north_first i`.
-
-Once `slide₁ k i` goes on the left, [AnTT reports that mismatch](screenshots/wrong-slide.png). Replacing the right side with [`slide₂ k i`](screenshots/right-slide.png) finishes [the proof](src/Loops.antt#L13-L31).
+Read the rightmost edge. At `k = 0` we need `north_first i`. That rules out `slide₁ k i`, which gives `east_first i` there. We can see why `slide₂` belongs on the right while the left hole still blocks the check.
 
 <details>
-<summary>How each half of a pair inherits its own boundary</summary>
+<summary><strong>Follow the right hole through three edits</strong></summary>
 
-In the [round trip for `T² ≃ S¹ × S¹`](src/Torus.antt#L27-L39), **Refine** splits the pair. Each hole inherits its own boundary. The first needs `loop i` on the highlighted face. The second needs `base` there.
+**1. Try `slide₁ k i` on the right.** The left hole is still open, so AnTT can only check part of the term.
 
-![The first circle goal in VS Code with the top face of the boundary cube highlighted. Its label says j = 1 maps to loop i.](screenshots/cube.png)
+![AnTT marks the right probe partially checked. The left tube is empty.](screenshots/partial-check.png)
 
-Click the highlighted face to [slice at `j = 1`](screenshots/slice.png). AnTT recomputes the four edges. The long `k = 0` expression reduces to `loop i`, matching `k = 1`. Both ends of `i` reduce to `base`. The proof stays unchanged.
+**2. Fill the left hole with `slide₁ k i`.** The right side hasn’t changed. AnTT can now report the mismatch on `j = 1`.
+
+![The probe is refused. AnTT found east_first i on the right and required north_first i.](screenshots/wrong-slide.png)
+
+**3. Change `slide₁` to `slide₂` on the right.** The probe fits. Choose **Refine** to commit `slide₂ k i` and close the last hole.
+
+![AnTT accepts slide₂ k i. The face connects north_first i to diagonal i.](screenshots/right-slide.png)
+
+</details>
+
+<details>
+<summary><strong>See how a pair inherits the boundary of a cube</strong></summary>
+
+In the round trip for `T² ≃ S¹ × S¹`, **Refine** splits a pair into two holes of type `S¹`. On the highlighted face, `j = 1`, the pair must be `(loop i, base)`. The first hole inherits `loop i` and the second inherits `base`.
+
+![The first circle hole in VS Code. Hovering over the top of the cube highlights the j = 1 requirement, loop i.](screenshots/cube.png)
+
+Click that face to **slice at `j = 1`**. AnTT recomputes its four edges. The long expression at `k = 0` reduces to `loop i`, matching `k = 1`. Both ends of `i` reduce to `base`.
+
+<p align="center"><img width="470" alt="After slicing, the top and bottom edges of the square are loop i and the left and right edges are base." src="screenshots/slice.png"></p>
 
 </details>
 
 ### Try it in VS Code
 
-[Set up the extension](https://github.com/mmcqd/rattle/blob/27e5786e6d4ac2db1149348dc5baea6801ce8bad/antt/editors/vscode/README.md#try-it) from [PR #3](https://github.com/mmcqd/rattle/pull/3). Unpack [this example project](https://github.com/mmcqd/rattle/archive/refs/heads/media/antt-vscode.zip) inside `antt/`, next to `lib/`. In [Loops.antt](src/Loops.antt#L25-L31), replace the entire `hcom` expression after `λ j i.` with `{! diagonal i !}`. Choose **+ hcom**, then **1 → 0**. Fill both `i` sides with `point`, using **Refine** to commit each term. Open **Net**.
+[Set up the extension](https://github.com/mmcqd/rattle/blob/27e5786e6d4ac2db1149348dc5baea6801ce8bad/antt/editors/vscode/README.md#try-it) from [PR #3](https://github.com/mmcqd/rattle/pull/3) and unpack [the example project](https://github.com/mmcqd/rattle/archive/refs/heads/media/antt-vscode.zip) inside `antt/`, next to `lib/`.
+
+- In [Loops.antt](src/Loops.antt#L25-L31), replace the whole `hcom` after `λ j i.` with `{! diagonal i !}`. Choose **+ hcom**, then **1 → 0**. Fill both `i` sides with `point`, using **Refine** to commit each term. Open **Net**.
+- In [Torus.antt](src/Torus.antt#L27-L39), replace the pair after `λ k.` on line 31 with `{!  !}`. Choose **Refine**, then click the top face of the cube.
