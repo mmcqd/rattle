@@ -12,7 +12,7 @@ This extension uses AnTT’s existing interactive operations and [extends its re
 
 ## Try it
 
-From `antt/editors/vscode/`, with the [AnTT build prerequisites](../../README.md#getting-started), Node.js (22.18+ for running the `.ts` unit tests directly) and npm installed, run
+From `antt/editors/vscode/`, with the [AnTT build prerequisites](../../README.md#getting-started), Node.js (22.18+ to run the tests) and npm installed, run
 
 ```sh
 ./scripts/setup.sh --release
@@ -33,7 +33,8 @@ cargo run -p antt -- check --allow-holes --no-cache examples/boundary-holes/src/
 
 - **Lean-style live InfoView** (`Cmd+Shift+Enter` / `Ctrl+Shift+Enter`)
   - Tracks the cursor live across holes (`?`, `?name`, `{! e !}`) and terms.
-  - Displays expected type, computed/normal form, probe `{! e !}` check/refusal feedback, context binders (color-coded by `dim` / `level` / `term`), opened fields, active `unfolding` set, assumed cofibrations, and waiting obligations.
+  - Displays expected type, computed/normal form, context binders (color-coded by `dim` / `level` / `term`), opened fields, active `unfolding` set, assumed cofibrations, and waiting obligations.
+  - Try a term inside `{! e !}`. If another hole blocks a check, expand **Probe Partially Checked** to see what AnTT still needs to verify.
   - **Interactive printed terms (`names_shown`):** hover any identifier or mixfix operator inside a goal to see its declared signature; click it to jump to its definition.
   - **Pin goal** and **Show/hide implicits** (`Surface::show_implicits`) right from the InfoView toolbar.
 - **Cubical Boundary Visualizer**

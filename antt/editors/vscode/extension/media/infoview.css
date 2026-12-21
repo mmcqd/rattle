@@ -273,6 +273,15 @@ button.inline-toggle:hover {
   background: color-mix(in srgb, var(--ok) 8%, var(--bg));
 }
 
+.section-label.pending {
+  color: var(--warn);
+}
+
+.probe-pending {
+  border-left: 3px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg));
+}
+
 .probe-err {
   border-left: 3px solid var(--err);
   background: color-mix(in srgb, var(--err) 8%, var(--bg));
@@ -759,11 +768,20 @@ button.inline-toggle:hover {
 .hcom-net-2d {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(18px, 1fr) auto auto auto minmax(18px, 1fr);
+  /* Keep a long tube from squeezing the outer labels to one character per line. */
+  --rim: minmax(max(64px, 20%), 1fr);
+  grid-template-columns: var(--rim) repeat(3, auto) var(--rim);
+  overflow-x: auto;
   grid-template-rows: auto auto auto auto auto;
   align-items: stretch;
   justify-items: stretch;
   padding: 10px 6px 10px;
+}
+
+.hcom-net-2d > :is(.hcom-base, .hcom-flap) {
+  min-width: clamp(64px, 16vw, 110px);
+  padding-inline: 4px;
+  font-size: clamp(11px, 2.5vw, 12.5px);
 }
 
 .hcom-net-compass {
@@ -864,6 +882,7 @@ button.inline-toggle:hover {
   font-size: 11px;
   line-height: 1.25;
   color: var(--hole-color);
+  min-width: 5ch;
   max-width: 132px;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1176,12 +1195,12 @@ button.inline-toggle:hover {
 }
 
 .hcom-edge-left {
-  padding: 0 10px 0 2px;
+  padding-right: 6px;
   text-align: right;
 }
 
 .hcom-edge-right {
-  padding: 0 2px 0 10px;
+  padding-left: 6px;
   text-align: left;
 }
 

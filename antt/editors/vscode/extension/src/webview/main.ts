@@ -2,6 +2,7 @@ import type { AnttStateResponse, CursorInfo, GoalItem } from "../types";
 import type { HostToWebviewMessage, InfoViewAction } from "../protocol";
 import type { SliceOverride } from "./cubical";
 import { createCubicalViewState, renderCubicalVisualizer } from "./cubeViews";
+import { probeFeedback } from "./probe";
 import {
   esc,
   fmtPos,
@@ -264,17 +265,17 @@ function renderGoalCard(goalItem: GoalItem, uri: string): HTMLDivElement {
   }
 
   if (g.probe) {
-    const sec = document.createElement("div");
-    const lbl = document.createElement("div");
-    lbl.className = "section-label";
-    lbl.textContent = g.probe.fits ? "Probe Fits ✓" : "Probe Refused";
+    const feedback = probeFeedback(g.probe);
+    const pending = feedback.kind === "pending";
+    const sec = document.createElement(pending ? "details" : "div");
+    const lbl = document.createElement(pending ? "summary" : "div");
+    lbl.className = pending ? "section-label pending" : "section-label";
+    lbl.textContent = feedback.label;
     sec.appendChild(lbl);
 
     const block = document.createElement("div");
-    block.className = `code-block ${g.probe.fits ? "probe-ok" : "probe-err"}`;
-    block.textContent = g.probe.fits
-      ? "Term fits the goal — click Refine (C-c C-r) to commit."
-      : g.probe.error || g.probe.unchecked || "Probe does not fit.";
+    block.className = `code-block probe-${feedback.kind}`;
+    block.textContent = feedback.text;
     sec.appendChild(block);
     body.appendChild(sec);
   }

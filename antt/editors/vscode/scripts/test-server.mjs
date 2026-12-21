@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import { probeFeedback } from "../extension/src/webview/probe.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -19,10 +20,10 @@ const demoUri = "file://" + demoPath;
 const fixture = path.join(__dirname, "fixtures", "CubicalDemo.antt");
 const demoText = readFileSync(process.env.ANTT_DEMO_FIXTURE || fixture, "utf8");
 
-function findPos(needle, offset = 0) {
-  const idx = demoText.indexOf(needle);
+function findPos(needle, offset = 0, text = demoText) {
+  const idx = text.indexOf(needle);
   assert.notEqual(idx, -1, `Could not find ${needle} in demo`);
-  const before = demoText.slice(0, idx + offset);
+  const before = text.slice(0, idx + offset);
   const lines = before.split("\n");
   return { line: lines.length - 1, character: lines[lines.length - 1].length };
 }
@@ -656,10 +657,46 @@ disj_slice f i = λ j k. {!  !}
   assert.deepEqual(sliceStale.results, []);
   console.log(`✓ Disjunctive-face $/antt/slice (${g0.id}→f 0 0, ${g1.id}→f 1 0, stale→[])`);
 
+  // 23. The opposite tube can delay a boundary mismatch in a probe.
+  async function tubeProbe(version, left, right) {
+    const text = `from std.Path use ◌≡◌
+
+compose : {A : Type 0} {x y : A} {p q r : x ≡ y} → p ≡ r → q ≡ r → p ≡ q
+compose {x = x} {y = y} {r = r} a b = λ j i. hcom 1 0 (r i)
+  [ j = 0 ↦ k. ${left}
+  | j = 1 ↦ k. {! ${right} !}
+  | i = 0 ↦ k. x
+  | i = 1 ↦ k. y
+  ]
+`;
+    lsp.notify("textDocument/didChange", {
+      textDocument: { uri: demoUri, version },
+      contentChanges: [{ text }],
+    });
+    const state = await lsp.request("$/antt/state", {
+      textDocument: { uri: demoUri },
+      position: findPos(`{! ${right} !}`, 3, text),
+    });
+    return state.goals[state.activeGoalIndex].goal.probe;
+  }
+
+  const pending = await tubeProbe(11, "{!  !}", "a k i");
+  assert.equal(pending.fits, true);
+  assert.ok(pending.unchecked);
+  assert.deepEqual(probeFeedback(pending), {
+    kind: "pending", label: "Probe Partially Checked", text: pending.unchecked,
+  });
+  const refused = probeFeedback(await tubeProbe(12, "a k i", "a k i"));
+  assert.equal(refused.kind, "err");
+  assert.match(refused.text, /j = 1/);
+  const checked = probeFeedback(await tubeProbe(13, "a k i", "b k i"));
+  assert.equal(checked.kind, "ok");
+  console.log("✓ hcom probe feedback (partially checked → refused → fits)");
+
   await lsp.request("shutdown", null);
   lsp.notify("exit", null);
   await new Promise((r) => proc.on("close", r));
-  console.log("\nALL 22 END-TO-END TESTS PASSED!");
+  console.log("\nALL 23 END-TO-END TESTS PASSED!");
 }
 
 main().catch((err) => {
