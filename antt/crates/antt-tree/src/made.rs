@@ -146,6 +146,8 @@ pub struct Made {
     /// how far the signature got by itself
     pub signature: Signature,
     pub holes: Vec<Hole>,
+    /// `hcom`/`com` expressions recorded for the editor (`mode.hovers` with holes).
+    pub hcoms: Vec<HcomSite>,
     /// blanks that nothing determined
     pub unsolved: Vec<Unsolved>,
     pub notes: Vec<Note>,
@@ -303,6 +305,21 @@ pub enum HoleIs {
     },
     /// under this face, which cannot hold
     Unreachable(Shown),
+}
+
+/// Semantic record of an `hcom` / `com` expression (populated only when `mode.hovers` is true and the group has holes).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HcomSite {
+    pub place: Place,
+    pub from: Place,
+    pub to: Place,
+    pub cap: Place,
+    /// Expected type of the `hcom` / `com` (peeled of `Sub`), anchoring the enclosing `Cx`.
+    pub ty: Shown,
+    /// Each tube: `(face_shown, binder_name, body_place)`.
+    pub tubes: Vec<(Shown, Option<Name>, Place)>,
+    /// Carried + subtype outer boundary `(face_shown, term_shown)` at this `hcom` / `com` site.
+    pub boundary: Vec<(Shown, Shown)>,
 }
 
 /// The instances that a look-up at a hole would find: a print of its goal may leave them out.

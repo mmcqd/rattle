@@ -1113,6 +1113,15 @@ impl El<'_, '_> {
                     HoleIs::Unreachable(face) => face.each(&mut held),
                 }
             }
+            for it in &made.hcoms {
+                it.ty.each(&mut held);
+                for &(face, ..) in &it.tubes {
+                    face.each(&mut held);
+                }
+                for &(face, val) in &it.boundary {
+                    (face, val).each(&mut held);
+                }
+            }
             (made.hovers.iter().flat_map(Hover::shown)).for_each(|it| it.each(&mut held));
             (made.filled.iter()).for_each(|it| (it.term, it.origin).each(&mut held));
             for it in &self.told.notes {

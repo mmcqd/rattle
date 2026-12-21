@@ -304,9 +304,12 @@ impl Checked {
         info.sort_by_key(|i| (i.span.start, i.span.end));
         let mut filled = seen.filled;
         filled.sort_by_key(|f| (f.site.start, f.site.end));
+        let mut hcoms = seen.hcoms;
+        hcoms.sort_by_key(|h| (h.span.start, h.span.end));
         Checked {
             info,
             filled,
+            hcoms,
             resolutions,
             signatures,
             globs: seen.globs,
@@ -327,6 +330,7 @@ pub(super) fn of_the_root(mut all: LibraryChecked, module: &str) -> Checked {
     Checked {
         info: Vec::new(),
         filled: Vec::new(),
+        hcoms: Vec::new(),
         group_records: own.group_records,
         decls: own.decls,
         rests_on: own.rests_on,
@@ -458,6 +462,7 @@ fn stopped_early(
     Ok(Checked {
         info: Vec::new(),
         filled: Vec::new(),
+        hcoms: Vec::new(),
         group_records: Vec::new(),
         decls: Vec::new(),
         rests_on: Vec::new(),
@@ -1031,6 +1036,7 @@ fn print_modules_keeping(
         carry: None,
         types_within: None,
         normal_form_of: None,
+        slice_hole: None,
         ..opts
     };
     let (stack, whole) = (opts.limits.stack, opts.whole_types);
@@ -2689,6 +2695,7 @@ pub(crate) fn check_entry_file(
         for_a_print: false,
         whole_types: opts.whole_types.map(crate::elab::HoverRoom::new),
         filled: Vec::new(),
+        hcoms: Vec::new(),
         gather,
         reported: Set::default(),
         kernel_prefix: format!("{module}."),
@@ -2815,6 +2822,7 @@ pub(crate) fn check_entry_file(
         mut decls,
         mut info,
         mut filled,
+        mut hcoms,
         mut signatures,
         group_reads,
         pack,
@@ -2865,9 +2873,11 @@ pub(crate) fn check_entry_file(
     decls.sort_by_key(|d| d.span.start);
     info.sort_by_key(|i| (i.span.start, i.span.end));
     filled.sort_by_key(|f| (f.site.start, f.site.end));
+    hcoms.sort_by_key(|h| (h.span.start, h.span.end));
     let mut checked = Checked {
         info,
         filled,
+        hcoms,
         group_records: group_reads.into_iter().map(|it| it.in_order()).collect(),
         decls,
         rests_on,

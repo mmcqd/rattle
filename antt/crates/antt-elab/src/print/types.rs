@@ -219,7 +219,8 @@ impl<'s> Items<'s> {
                 }
                 InfoKind::NormalForm
                 | InfoKind::NormalFormButForProofs
-                | InfoKind::NoNormalForm => {}
+                | InfoKind::NoNormalForm
+                | InfoKind::SlicedFace => {}
                 // (which field a label names: it has no type)
                 InfoKind::Projection | InfoKind::Label => {
                     if let Some(Named::Item(field)) = i.names.first().map(|n| n.of)

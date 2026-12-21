@@ -43,6 +43,7 @@ fn each_maker_gives_the_defaults_on_the_budget_that_it_is_handed() {
             types_within: None,
             computed_types: false,
             normal_form_of: None,
+            slice_hole: None,
             limits,
             allow_holes: false,
             interfaces: Default::default(),

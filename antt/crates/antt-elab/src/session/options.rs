@@ -29,6 +29,18 @@ pub struct TermAsked {
     pub how: Computing,
 }
 
+/// [`CheckOptions::slice_hole`]: evaluate a hole's boundary faces under pinned dimension assignments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SliceAsked {
+    pub hole: Span,
+    /// Rendered cofibration of the target goal branch (when a hole has multiple goals, e.g. under a disjunction).
+    pub cofibration: Option<String>,
+    /// Rendered boundary face strings of the target goal branch to disambiguate identical-span goals.
+    pub boundary: Option<Vec<String>>,
+    /// `(dim_name, is_one)`: `false` pins `dim = 0`, `true` pins `dim = 1`
+    pub pins: Vec<(String, bool)>,
+}
+
 impl TermAsked {
     /// How well the term at `at` fits: the less, the better. `None`: not at all.
     pub(crate) fn rank(&self, at: Span) -> Option<i64> {
@@ -87,6 +99,8 @@ pub struct CheckOptions {
     pub computed_types: bool,
     /// With `record_info`: a term of the text whose normal form is put among [`Checked::info`] ([`crate::ide::Surface::normal_form`]).
     pub normal_form_of: Option<TermAsked>,
+    /// With `record_info`: a hole whose boundary faces are specialized under pinned dimensions and put among [`Checked::info`] ([`crate::ide::Surface::slice_boundary`]).
+    pub slice_hole: Option<SliceAsked>,
     /// the limits every kernel task of the check opens with (antt-terms `store::Limits`;
     /// the value store's budget) — elaborating a declaration is one task, the
     /// kernel's check of it another: the stack budget of the thread the check runs on
@@ -403,6 +417,7 @@ impl CheckOptions {
             types_within: None,
             computed_types: false,
             normal_form_of: None,
+            slice_hole: None,
             limits,
             allow_holes: false,
             interfaces: Default::default(),

@@ -12866,6 +12866,7 @@ fn editor_products_only_when_recording_info() {
                     types_within: None,
                     computed_types: false,
                     normal_form_of: None,
+                    slice_hole: None,
                     limits: antt_terms::store::Limits::on(stack),
                     allow_holes: false,
                     natives: Default::default(),

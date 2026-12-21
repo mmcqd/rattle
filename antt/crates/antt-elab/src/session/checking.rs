@@ -3319,6 +3319,7 @@ impl<'a> Checking<'a, '_> {
             whole_types: (self.opts.whole_types.filter(|_| printed_here))
                 .map(crate::elab::HoverRoom::new),
             filled: Vec::new(),
+            hcoms: Vec::new(),
             gather: match self.road {
                 Road::Named(_, told) if printed_here => told.gather.get(),
                 _ => Gather::Nothing,

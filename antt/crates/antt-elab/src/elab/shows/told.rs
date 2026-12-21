@@ -228,6 +228,7 @@ pub(crate) fn tell<'a>(
         t.el.narrowed_as_told.push(both);
     }
     t.unreachable_holes();
+    t.hcoms();
     t.notes();
     t.solved_late();
     for it in &made.own_work {
@@ -2038,6 +2039,56 @@ impl<'t, 'a, 'g, 'v> Teller<'t, 'a, 'g, 'v> {
                     (hole.name).map(|n| self.tree.name(n).trim_start_matches('?').to_string());
                 (self.el).list_as_unreachable(vec![(span(hole.place), name)], &shown);
             }
+        }
+    }
+
+    fn hcoms(&mut self) {
+        for site in &self.made.hcoms {
+            let (here, ty_tm) = self.place_of(site.ty);
+            let ty = self.eval(&here, ty_tm);
+            let faces: Vec<PFace> = site
+                .boundary
+                .iter()
+                .map(|&(face, value)| {
+                    let face_tm = self.tm(face);
+                    let cof = self.el.cof_val(&here.cx, self.st, face_tm);
+                    let (mut vhere, vt) = self.place_of(value);
+                    vhere.holds.1 = true;
+                    let val = self.eval(&vhere, vt);
+                    PFace {
+                        cof,
+                        val,
+                        is: FaceIs::Itself,
+                        call: None,
+                    }
+                })
+                .collect();
+            let tubes: Vec<(TmId, Option<String>, Span)> = site
+                .tubes
+                .iter()
+                .map(|&(face, binder, body)| {
+                    let face_tm = self.tm(face);
+                    let binder = binder.map(|n| self.tree.name(n).to_string());
+                    (face_tm, binder, span(body))
+                })
+                .collect();
+            self.stands_in(&here);
+            let state = self.el.signature_state;
+            self.arrive_at(site.place);
+            self.el.record_hcom(
+                &here.cx,
+                self.st,
+                (
+                    span(site.place),
+                    span(site.from),
+                    span(site.to),
+                    span(site.cap),
+                ),
+                ty,
+                &tubes,
+                &faces,
+            );
+            self.el.signature_state = state;
         }
     }
 

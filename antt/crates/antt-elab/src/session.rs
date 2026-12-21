@@ -643,6 +643,7 @@ struct ForTheEditor {
     cst: Cst,
     info: Vec<Info>,
     filled: Vec<crate::elab::Filled>,
+    hcoms: Vec<crate::report::HcomInfo>,
     resolutions: Vec<Resolution>,
     globs: Vec<crate::scope::GlobRead>,
     names_of_the_header: Vec<crate::scope::Brought>,
@@ -1190,6 +1191,7 @@ struct Elaborating {
     /// under [`CheckOptions::whole_types`]: its bounds, and the room that is left
     whole_types: Option<crate::elab::HoverRoom>,
     filled: Vec<Filled>,
+    hcoms: Vec<crate::report::HcomInfo>,
     /// what to gather: the entry file only ([`EntryFile::gather`])
     gather: Gather,
     /// spans of scope errors already reported through `unscoped`
@@ -1326,6 +1328,7 @@ impl Elaborating {
             for_a_print: false,
             whole_types: None,
             filled: Vec::new(),
+            hcoms: Vec::new(),
             gather: Gather::Nothing,
             reported: Set::default(),
             kernel_prefix: PRIM_PREFIX.to_string(),
@@ -1371,6 +1374,7 @@ struct Built<T> {
     waiting: Vec<crate::report::Waits>,
     info: Vec<Info>,
     filled: Vec<Filled>,
+    hcoms: Vec<crate::report::HcomInfo>,
     spans: crate::elab::Spans,
     /// the definitions that were admitted beside the declaration's own
     auxiliary: Vec<AuxReport>,
@@ -1509,6 +1513,7 @@ struct FunctionOutcome {
     report: DeclReport,
     info: Vec<Info>,
     filled: Vec<Filled>,
+    hcoms: Vec<crate::report::HcomInfo>,
     /// what its row refers to: what the kernel admitted for it
     kernel: KernelRef,
     /// its row's implicit skeleton

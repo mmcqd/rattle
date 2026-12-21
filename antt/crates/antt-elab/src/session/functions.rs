@@ -256,6 +256,7 @@ impl Elaborating {
             report,
             mut info,
             mut filled,
+            mut hcoms,
             kernel,
             skeleton,
             determined,
@@ -263,6 +264,7 @@ impl Elaborating {
         } = outcome;
         self.info.append(&mut info);
         self.filled.append(&mut filled);
+        self.hcoms.append(&mut hcoms);
         if let Some((d, entry)) = assumed {
             #[expect(
                 clippy::disallowed_fields,

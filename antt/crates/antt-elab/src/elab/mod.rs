@@ -765,6 +765,8 @@ pub struct Shared {
     pub(crate) computed_types: bool,
     /// [`crate::session::CheckOptions::normal_form_of`]
     pub(crate) normal_form_of: Option<crate::session::TermAsked>,
+    /// [`crate::session::CheckOptions::slice_hole`]
+    pub(crate) slice_hole: Option<crate::session::SliceAsked>,
     /// [`crate::session::FaultAt::NoCallShown`]: no eliminator is shown as a call
     #[cfg(test)]
     pub(crate) no_call_shown: bool,
@@ -2715,6 +2717,7 @@ impl Table {
             types_within: _,
             computed_types: _,
             normal_form_of: _,
+            slice_hole: _,
             // NOT HELD: the order in which rows were filled. Across modules it goes by the order of loading; within a module it reaches the checked file, whose bytes
             // the test compares
             entered: _,
@@ -4127,6 +4130,8 @@ pub enum InfoKind {
     NormalFormButForProofs,
     /// why there is none
     NoNormalForm,
+    /// one boundary face of [`crate::session::CheckOptions::slice_hole`], evaluated under pinned dimensions (`span.start` holds the face index)
+    SlicedFace,
 }
 
 /// What a task was deciding when a resource limit stopped it ([`shows::Elab::deciding`]).

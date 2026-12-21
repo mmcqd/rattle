@@ -583,6 +583,7 @@ impl Runs<'_, '_> {
             types_within: None,
             computed_types: false,
             normal_form_of: None,
+            slice_hole: None,
             limits: self.req.limits,
             allow_holes: false,
             interfaces: crate::interface::Taken::Mounted,

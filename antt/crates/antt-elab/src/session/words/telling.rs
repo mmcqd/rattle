@@ -45,6 +45,7 @@ pub(in crate::session) fn nothing() -> Told {
         waiting: Vec::new(),
         info: Vec::new(),
         filled: Vec::new(),
+        hcoms: Vec::new(),
         spans: Default::default(),
         auxiliary: Vec::new(),
     }
@@ -61,6 +62,7 @@ pub(in crate::session) fn with<T>(it: Told, result: T) -> Built<T> {
         waiting: it.waiting,
         info: it.info,
         filled: it.filled,
+        hcoms: it.hcoms,
         spans: it.spans,
         auxiliary: it.auxiliary,
     }
@@ -782,6 +784,7 @@ impl Elaborating {
                     waiting: el.waiting,
                     info: el.info,
                     filled: el.filled,
+                    hcoms: el.hcoms,
                     spans: el.spans,
                     auxiliary: Vec::new(),
                 }

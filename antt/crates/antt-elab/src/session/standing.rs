@@ -181,6 +181,7 @@ fn key(
         types_within: _,
         computed_types: _,
         normal_form_of: _,
+        slice_hole: _,
         // where saved results lie, and which are kept: not what they are (but for `carried`)
         cache: _,
         cache_below: _,

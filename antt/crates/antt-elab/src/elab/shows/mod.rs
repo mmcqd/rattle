@@ -1742,6 +1742,8 @@ pub struct Elab<'a> {
     pub whole_types: Option<HoverRoom>,
     gathers: Gather,
     pub(crate) filled: Vec<Filled>,
+    /// semantic metadata of `hcom`/`com` sites in this declaration, for the editor
+    pub(crate) hcoms: Vec<crate::report::HcomInfo>,
     /// where a refusal at a resource limit reads which of the mode switch's comparisons was being
     /// made when the task stopped ([`Elab::keep_comparison_in`]); `None`: not kept
     comparing: Option<std::rc::Rc<ComparisonSink>>,
@@ -1889,6 +1891,7 @@ impl<'a> Elab<'a> {
             whole_types: None,
             gathers: Gather::Nothing,
             filled: Vec::new(),
+            hcoms: Vec::new(),
             amb: Ambient::default(),
             ahead_of_an_elim: Map::default(),
             leave_fields_open: Set::default(),

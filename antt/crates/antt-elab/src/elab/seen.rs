@@ -1460,6 +1460,11 @@ impl<'a> Seen<'a> {
         self.table.normal_form_of
     }
 
+    /// [`crate::session::CheckOptions::slice_hole`]. No read, as above.
+    pub(crate) fn slice_hole(&self) -> Option<&crate::session::SliceAsked> {
+        self.table.slice_hole.as_ref()
+    }
+
     /// Whether [`crate::session::CheckOptions::heads`] is given. No read: that is in every record's key.
     pub(crate) fn heads_are_wanted(&self) -> bool {
         self.table.heads.is_some()

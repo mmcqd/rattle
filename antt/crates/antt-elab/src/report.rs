@@ -2465,6 +2465,38 @@ pub struct Face {
     pub is_the_call: bool,
 }
 
+/// One tube of an `hcom` or `com` expression, recorded for the editor's composition view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HcomTubeInfo {
+    /// the tube's face cofibration as printed in the `hcom`'s context
+    pub face: String,
+    /// the tube's interval binder name, if named (not `_`)
+    pub binder: Option<String>,
+    /// source span of the tube body
+    pub body: Span,
+}
+
+/// Semantic metadata of an `hcom` or `com` expression, recorded during elaboration for the editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HcomInfo {
+    /// source span of the entire `hcom` / `com` expression
+    pub span: Span,
+    /// source span of the starting endpoint `r`
+    pub from: Span,
+    /// source span of the target endpoint `s`
+    pub to: Span,
+    /// source span of the cap expression
+    pub cap: Span,
+    /// in-scope unfixed interval dimensions at the `hcom` site, in binder order
+    pub dims: Vec<String>,
+    /// enclosing cofibration assumption, if any
+    pub cofibration: Option<String>,
+    /// tubes in written order
+    pub tubes: Vec<HcomTubeInfo>,
+    /// outer carried boundary faces expected of the `hcom` result
+    pub boundary: Vec<Face>,
+}
+
 /// The outcome of a filled hole's contents `{! e !}` (§4.7's probe).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Probe {

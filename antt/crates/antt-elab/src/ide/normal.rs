@@ -6,7 +6,7 @@
 use super::{Edit, Surface, SurfaceAnalysis, cut_by, recovery};
 use crate::elab::InfoKind;
 use crate::scope::ResKind;
-use crate::session::{CheckOptions, Computing, TermAsked};
+use crate::session::{CheckOptions, Computing, SliceAsked, TermAsked};
 use crate::span::Span;
 
 /// What [`Surface::normal_form`] gives.
@@ -192,7 +192,7 @@ impl Surface {
         };
         let asking = |opts: CheckOptions| CheckOptions {
             normal_form_of: Some(asked),
-            implicits_shown: self.options.implicits_shown,
+            implicits_shown: self.implicits_shown(),
             // (its declaration is elaborated, and no types are printed)
             types_within: Some(Span::at(tokens.start as usize)),
             session_wanted: how.abstract_definitions,
@@ -240,6 +240,73 @@ impl Surface {
             proofs_left: (all.iter()).any(|it| it.kind == InfoKind::NormalFormButForProofs),
         };
         Ok((best.span, Ok(it)))
+    }
+
+    /// Evaluates the boundary faces of the hole at `at` (narrowed to `goal_id` when a hole
+    /// produces multiple goals, e.g. under a disjunction) under pinned dimension assignments
+    /// `(dim_name, is_one)`, returning `(face_index, normal_form)` pairs for faces that changed.
+    pub fn slice_boundary(
+        &self,
+        file: (&str, &str),
+        seen: &SurfaceAnalysis,
+        at: antt_ide::Span,
+        goal_id: Option<&str>,
+        pins: &[(String, bool)],
+    ) -> Result<Vec<(usize, String)>, String> {
+        if pins.is_empty() {
+            return Ok(Vec::new());
+        }
+        let target_goal = match goal_id {
+            Some(id) => match seen.goals().find(|g| g.id == id) {
+                Some(g) => Some(g),
+                None => return Ok(Vec::new()),
+            },
+            None => seen
+                .goals()
+                .filter(|g| g.span.start <= at.start && at.start <= g.span.end)
+                .min_by_key(|g| g.span.end.saturating_sub(g.span.start)),
+        };
+        let hole = target_goal
+            .map(|g| g.span)
+            .or_else(|| seen.hole_at(at.start).map(|it| it.0))
+            .unwrap_or_else(|| Span::new(at.start as usize, at.end as usize));
+        let (cofibration, boundary) = match target_goal {
+            Some(g) => (
+                g.cofibration.clone(),
+                Some(g.boundary.iter().map(|f| f.face.clone()).collect()),
+            ),
+            None => (None, None),
+        };
+        let slice = SliceAsked {
+            hole,
+            cofibration,
+            boundary,
+            pins: pins.to_vec(),
+        };
+        let asking = |opts: CheckOptions| CheckOptions {
+            slice_hole: Some(slice),
+            implicits_shown: self.implicits_shown(),
+            types_within: Some(Span::at(hole.start as usize)),
+            ..opts
+        };
+        let checked = self.check_under(file, &mut Vec::new(), asking)?;
+        let mut out: Vec<(usize, String)> = checked
+            .info
+            .into_iter()
+            .filter(|it| it.kind == InfoKind::SlicedFace)
+            .map(|it| {
+                let text = it
+                    .ty
+                    .strip_suffix(antt_text::print::CUT_MARKER)
+                    .unwrap_or(&it.ty)
+                    .trim_end()
+                    .to_owned();
+                (it.span.start as usize, text)
+            })
+            .collect();
+        out.sort_by_key(|(idx, _)| *idx);
+        out.dedup_by_key(|(idx, _)| *idx);
+        Ok(out)
     }
 }
 
