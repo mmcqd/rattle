@@ -1,0 +1,39 @@
+from std.Circle use S¹, base, loop
+from std.Equiv use iso_to_equiv, ◌≃◌
+from std.Path use refl, ◌≡◌
+from std.Torus use T², line₁, line₂, point, square
+
+abbrev unroll : T² → S¹ × S¹
+unroll point = (base, base)
+unroll (line₁ i) = (loop i, base)
+unroll (line₂ j) = (base, loop j)
+unroll (square i j) = (loop i, loop j)
+
+abbrev roll : S¹ → S¹ → T²
+roll base base = point
+roll (loop i) base = line₁ i
+roll base (loop j) = line₂ j
+roll (loop i) (loop j) = square i j
+
+abbrev to_torus : S¹ × S¹ → T²
+to_torus p = roll p.0 p.1
+
+abbrev torus_roundtrip : (t : T²) → to_torus (unroll t) ≡ t
+torus_roundtrip point = refl
+torus_roundtrip (line₁ i) = refl
+torus_roundtrip (line₂ j) = refl
+torus_roundtrip (square i j) = refl
+
+abbrev roundtrip : (x y : S¹) → unroll (roll x y) ≡ (x, y)
+roundtrip base base = λ _. (base, base)
+roundtrip (loop i) base = λ _. (loop i, base)
+roundtrip base (loop j) = λ _. (base, loop j)
+roundtrip (loop i) (loop j) = λ k. ((loop i) , (loop j))
+
+abbrev T²≃S¹×S¹ : T² ≃ S¹ × S¹
+T²≃S¹×S¹ = iso_to_equiv record {
+  fun = unroll;
+  inv = to_torus;
+  linv = torus_roundtrip;
+  rinv = λ p. roundtrip p.0 p.1;
+}

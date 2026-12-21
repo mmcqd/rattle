@@ -1,0 +1,31 @@
+from std.Path use conn_and, ◌∙◌, ◌≡◌
+from std.Torus use line₁, line₂, point, square
+
+abbrev east_first : point ≡ point
+east_first = line₁ ∙ line₂
+
+abbrev north_first : point ≡ point
+north_first = line₂ ∙ line₁
+
+abbrev diagonal : point ≡ point
+diagonal = λ i. square i i
+
+slide₁ : east_first ≡ diagonal
+slide₁ = λ k i. hcom k 1 (conn_and (λ j. square i j) i k) [
+  | i = 0 ↦ _. point
+  | i = 1 ↦ m. line₂ m
+]
+
+slide₂ : north_first ≡ diagonal
+slide₂ = λ k i. hcom k 1 (conn_and (λ j. square j i) i k) [
+  | i = 0 ↦ _. point
+  | i = 1 ↦ m. line₁ m
+]
+
+commute : east_first ≡ north_first
+commute = λ j i. hcom 1 0 (diagonal i)
+  [ j = 0 ↦ k. (slide₁ k i)
+  | j = 1 ↦ k. (slide₂ k i)
+  | i = 0 ↦ k. point
+  | i = 1 ↦ k. point
+  ]
