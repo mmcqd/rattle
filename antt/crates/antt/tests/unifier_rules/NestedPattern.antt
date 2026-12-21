@@ -1,0 +1,577 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- Nested pattern unification (Kovács & Bocquet, WITS 2023).
+from unify.Base use ℕ, zero, suc, Bool, true, false, Vec, vnil, vcons, Pt, Sig, U, K, dbl, add, vlen, first
+
+-- Pairs and records in spines
+
+-- admit
+rec_pair_swap : ℕ
+rec_pair_swap =
+    let f : ℕ × ℕ → ℕ = _ in
+    let e : (x y : ℕ) → Id ℕ (f (x, y)) (add y (dbl x)) = λ x y. refl in
+    let check : Id ℕ (f (1, 2)) 4 = refl in
+    zero
+
+-- admit
+rec_pair_own : ℕ
+rec_pair_own =
+    let f : ℕ × ℕ → ℕ = λ p. _ in
+    let e : (x y : ℕ) → Id ℕ (f (x, y)) y = λ x y. refl in
+    let check : Id ℕ (f (1, 2)) 2 = refl in
+    zero
+
+-- admit
+rec_nested_pair : ℕ
+rec_nested_pair =
+    let f : (ℕ × ℕ) × ℕ → ℕ = _ in
+    let e : (x y z : ℕ) → Id ℕ (f ((x, y), z)) (add z (add y x)) = λ x y z. refl in
+    let check : Id ℕ (f ((1, 2), 3)) 6 = refl in
+    zero
+
+-- admit
+rec_declared_pt : ℕ
+rec_declared_pt =
+    let f : Pt → ℕ = _ in
+    let e : (a b : ℕ) → Id ℕ (f (record { x = a; y = b })) (add b (dbl a)) = λ a b. refl in
+    let check : Id ℕ (f (record { x = 1; y = 2 })) 4 = refl in
+    zero
+
+-- admit
+rec_dependent_sig : ℕ
+rec_dependent_sig =
+    let f : (p : Sig) → Vec ℕ p.n = _ in
+    let e : (n : ℕ) (v : Vec ℕ n) → Id (Vec ℕ n) (f (record { n = n; v = v })) v = λ n v. refl in
+    let check : Id (Vec ℕ zero) (f (record { n = zero; v = vnil })) vnil = refl in
+    zero
+
+-- admit
+rec_eta_whole : (g : ℕ × ℕ → ℕ) → ℕ
+rec_eta_whole g =
+    let p : ℕ × ℕ → ℕ = _ in
+    let e : (h : ℕ × ℕ) → Id ℕ (p (h.0, h.1)) (g h) = λ h. refl in
+    let check : Id ℕ (p (1, 2)) (g (1, 2)) = refl in
+    zero
+
+-- admit
+rec_unit_arg : ℕ
+rec_unit_arg =
+    let f : U → ℕ = _ in
+    let e : Id ℕ (f tt) 1 = refl in
+    let check : (u : U) → Id ℕ (f u) 1 = λ u. refl in
+    zero
+
+-- admit
+rec_pair_with_unit : ℕ
+rec_pair_with_unit =
+    let f : ℕ × U → ℕ = _ in
+    let e : (x : ℕ) → Id ℕ (f (x, tt)) (suc x) = λ x. refl in
+    let check : Id ℕ (f (2, tt)) 3 = refl in
+    zero
+
+-- admit
+rec_unit_arg_rhs_uses_var : (g : U → ℕ) → ℕ
+rec_unit_arg_rhs_uses_var g =
+    let f : U → ℕ = _ in
+    let e : (u : U) → Id ℕ (f tt) (g u) = λ u. refl in
+    zero
+
+-- Record reassembly from projections
+
+-- admit
+proj_reassemble_swapped : (g : ℕ × ℕ → ℕ) → ℕ
+proj_reassemble_swapped g =
+    let f : ℕ → ℕ → ℕ = _ in
+    let e : (p : ℕ × ℕ) → Id ℕ (f p.1 p.0) (g p) = λ p. refl in
+    let check : Id ℕ (f 2 1) (g (1, 2)) = refl in
+    zero
+
+-- admit
+proj_reassemble_declared : (g : Pt → ℕ) → ℕ
+proj_reassemble_declared g =
+    let f : ℕ → ℕ → ℕ = _ in
+    let e : (p : Pt) → Id ℕ (f p.x p.y) (g p) = λ p. refl in
+    let check : Id ℕ (f 1 2) (g (record { x = 1; y = 2 })) = refl in
+    zero
+
+-- admit
+proj_reassemble_dependent : (g : Sig → ℕ) → ℕ
+proj_reassemble_dependent g =
+    let f : (n : ℕ) → Vec ℕ n → ℕ = _ in
+    let e : (p : Sig) → Id ℕ (f p.n p.v) (g p) = λ p. refl in
+    let check : Id ℕ (f zero vnil) (g (record { n = zero; v = vnil })) = refl in
+    zero
+
+-- admit
+proj_reassemble_nested_3 : (g : (ℕ × ℕ) × ℕ → ℕ) → ℕ
+proj_reassemble_nested_3 g =
+    let f : ℕ → ℕ → ℕ → ℕ = _ in
+    let e : (p : (ℕ × ℕ) × ℕ) → Id ℕ (f p.0.0 p.0.1 p.1) (g p) = λ p. refl in
+    let check : Id ℕ (f 1 2 3) (g ((1, 2), 3)) = refl in
+    zero
+
+-- admit
+proj_partial_nested : ℕ
+proj_partial_nested =
+    let f : ℕ → ℕ = _ in
+    let e : (p : (ℕ × ℕ) × ℕ) → Id ℕ (f p.0.1) (suc p.0.1) = λ p. refl in
+    let check : Id ℕ (f 2) 3 = refl in
+    zero
+
+-- admit
+proj_partial_in_closure : ℕ
+proj_partial_in_closure =
+    let f : ℕ → ℕ → ℕ = _ in
+    let e : (p : ℕ × ℕ) → Id (ℕ → ℕ) (f p.0) (λ z. add p.0 z) = λ p. refl in
+    let check : Id ℕ (f 2 3) 5 = refl in
+    zero
+
+-- Non-trivial λ-patterns
+
+-- admit
+lam_swap_applied : ℕ
+lam_swap_applied =
+    let f : (ℕ → ℕ → ℕ) → ℕ → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ → ℕ) (a b : ℕ) → Id ℕ (f (λ x y. g y x) a b) (g a b) = λ g a b. refl in
+    let check : Id ℕ (f (λ x y. add x (dbl y)) 1 2) 4 = refl in
+    zero
+
+-- admit
+lam_swap_unapplied : ℕ
+lam_swap_unapplied =
+    let f : (ℕ → ℕ → ℕ) → ℕ → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ → ℕ) → Id (ℕ → ℕ → ℕ) (f (λ x y. g y x)) g = λ g. refl in
+    let check : Id ℕ (f (λ x y. add x (dbl y)) 1 2) 4 = refl in
+    zero
+
+-- admit
+lam_swap_partial : ℕ
+lam_swap_partial =
+    let f : (ℕ → ℕ → ℕ) → ℕ → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ → ℕ) (a : ℕ) → Id (ℕ → ℕ) (f (λ x y. g y x) a) (g a) = λ g a. refl in
+    let check : Id ℕ (f (λ x y. add x (dbl y)) 1 2) 4 = refl in
+    zero
+
+-- admit
+lam_curry : ℕ
+lam_curry =
+    let f : (ℕ × ℕ → ℕ) → ℕ → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ → ℕ) (a b : ℕ) → Id ℕ (f (λ p. g p.0 p.1) a b) (g a b) = λ g a b. refl in
+    let check : Id ℕ (f (λ p. add p.0 (dbl p.1)) 1 2) 5 = refl in
+    zero
+
+-- admit
+lam_curry_unapplied : ℕ
+lam_curry_unapplied =
+    let f : (ℕ × ℕ → ℕ) → ℕ → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ → ℕ) → Id (ℕ → ℕ → ℕ) (f (λ p. g p.0 p.1)) g = λ g. refl in
+    let check : Id ℕ (f (λ p. add p.0 (dbl p.1)) 1 2) 5 = refl in
+    zero
+
+-- admit
+lam_curry_dependent : ℕ
+lam_curry_dependent =
+    let f : (Sig → ℕ) → (n : ℕ) → Vec ℕ n → ℕ = _ in
+    let e : (g : (n : ℕ) → Vec ℕ n → ℕ) (n : ℕ) (v : Vec ℕ n) → Id ℕ (f (λ p. g p.n p.v) n v) (g n v) = λ g n v. refl in
+    let check : Id ℕ (f (λ p. p.n) zero vnil) zero = refl in
+    zero
+
+-- admit
+lam_uncurry_literal : ℕ
+lam_uncurry_literal =
+    let f : (ℕ → ℕ → ℕ) → ℕ → ℕ → ℕ = _ in
+    let e : (g : ℕ × ℕ → ℕ) (a b : ℕ) → Id ℕ (f (λ x y. g (x, y)) a b) (g (a, b)) = λ g a b. refl in
+    let check : Id ℕ (f (λ x y. add x (dbl y)) 1 2) 5 = refl in
+    zero
+
+-- admit
+lam_uncurry_var : ℕ
+lam_uncurry_var =
+    let f : (ℕ → ℕ → ℕ) → ℕ × ℕ → ℕ = _ in
+    let e : (g : ℕ × ℕ → ℕ) (p : ℕ × ℕ) → Id ℕ (f (λ x y. g (x, y)) p) (g p) = λ g p. refl in
+    let check : Id ℕ (f (λ x y. add x (dbl y)) (1, 2)) 5 = refl in
+    zero
+
+-- admit
+lam_uncurry_unapplied : ℕ
+lam_uncurry_unapplied =
+    let f : (ℕ → ℕ → ℕ) → ℕ × ℕ → ℕ = _ in
+    let e : (g : ℕ × ℕ → ℕ) → Id (ℕ × ℕ → ℕ) (f (λ x y. g (x, y))) g = λ g. refl in
+    let check : Id ℕ (f (λ x y. add x (dbl y)) (1, 2)) 5 = refl in
+    zero
+
+-- admit
+lam_in_closure_rhs : ℕ
+lam_in_closure_rhs =
+    let f : (ℕ → ℕ → ℕ) → ℕ → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ → ℕ) → Id (ℕ → ℕ → ℕ) (f (λ x y. g y x)) (λ a b. g a b) = λ g. refl in
+    let check : Id ℕ (f (λ x y. add x (dbl y)) 1 2) 4 = refl in
+    zero
+
+-- Projections under λ and merging function-valued records
+
+-- admit
+lam_proj_single : ℕ
+lam_proj_single =
+    let f : (ℕ → ℕ) → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ × ℕ) (a : ℕ) → Id ℕ (f (λ x. (g x).0) a) ((g a).0) = λ g a. refl in
+    let check : Id ℕ (f suc 2) 3 = refl in
+    zero
+
+-- admit
+lam_proj_single_in_closure : ℕ
+lam_proj_single_in_closure =
+    let f : (ℕ → ℕ) → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ × ℕ) → Id (ℕ → ℕ) (f (λ x. (g x).0)) (λ a. (g a).0) = λ g. refl in
+    let check : Id ℕ (f suc 2) 3 = refl in
+    zero
+
+-- admit
+lam_proj_merge : ℕ
+lam_proj_merge =
+    let f : (ℕ → ℕ) → (ℕ → ℕ) → ℕ → ℕ × ℕ = _ in
+    let e : (g : ℕ → ℕ × ℕ) (a : ℕ) → Id (ℕ × ℕ) (f (λ x. (g x).0) (λ x. (g x).1) a) (g a) = λ g a. refl in
+    let check : Id (ℕ × ℕ) (f suc dbl 2) (3, 4) = refl in
+    zero
+
+-- admit
+lam_proj_merge_unapplied : ℕ
+lam_proj_merge_unapplied =
+    let f : (ℕ → ℕ) → (ℕ → ℕ) → ℕ → ℕ × ℕ = _ in
+    let e : (g : ℕ → ℕ × ℕ) → Id (ℕ → ℕ × ℕ) (f (λ x. (g x).0) (λ x. (g x).1)) g = λ g. refl in
+    let check : Id (ℕ × ℕ) (f suc dbl 2) (3, 4) = refl in
+    zero
+
+-- admit
+lam_proj_merge_swapped : ℕ
+lam_proj_merge_swapped =
+    let f : (ℕ → ℕ) → (ℕ → ℕ) → ℕ → ℕ × ℕ = _ in
+    let e : (g : ℕ → ℕ × ℕ) (a : ℕ) → Id (ℕ × ℕ) (f (λ x. (g x).1) (λ x. (g x).0) a) (g a) = λ g a. refl in
+    let check : Id (ℕ × ℕ) (f dbl suc 2) (3, 4) = refl in
+    zero
+
+-- admit
+lam_pair_body : ℕ
+lam_pair_body =
+    let f : (ℕ → ℕ × ℕ) → ℕ → ℕ × ℕ = _ in
+    let e : (g h : ℕ → ℕ) (a : ℕ) → Id (ℕ × ℕ) (f (λ x. (g x, h x)) a) ((h a, g a)) = λ g h a. refl in
+    let check : Id (ℕ × ℕ) (f (λ x. (suc x, dbl x)) 2) (4, 3) = refl in
+    zero
+
+-- admit
+lam_pair_body_unapplied : ℕ
+lam_pair_body_unapplied =
+    let f : (ℕ → ℕ × ℕ) → (ℕ → ℕ) × (ℕ → ℕ) = _ in
+    let e : (g h : ℕ → ℕ) → Id ((ℕ → ℕ) × (ℕ → ℕ)) (f (λ x. (g x, h x))) ((h, g)) = λ g h. refl in
+    let check : Id ℕ ((f (λ x. (suc x, dbl x))).0 2) 4 = refl in
+    zero
+
+-- admit
+lam_proj_then_app : ℕ
+lam_proj_then_app =
+    let f : (ℕ → ℕ) → ℕ → ℕ = _ in
+    let e : (g : (ℕ → ℕ) × ℕ) (a : ℕ) → Id ℕ (f (λ x. g.0 x) a) (g.0 a) = λ g a. refl in
+    let check : Id ℕ (f suc 2) 3 = refl in
+    zero
+
+-- admit
+lam_app_proj_app : ℕ
+lam_app_proj_app =
+    let f : (ℕ → ℕ → ℕ) → ℕ → ℕ → ℕ = _ in
+    let e : (g : ℕ → (ℕ → ℕ) × ℕ) (a b : ℕ) → Id ℕ (f (λ x y. (g x).0 y) a b) ((g a).0 b) = λ g a b. refl in
+    let check : Id ℕ (f add 2 3) 5 = refl in
+    zero
+
+-- Third-order nested patterns
+
+-- admit
+third_order_eta : ℕ
+third_order_eta =
+    let f : (((ℕ → ℕ) → ℕ) → ℕ) = _ in
+    let e : (g : (ℕ → ℕ) → ℕ) → Id ℕ (f (λ k. g (λ y. k y))) (g (λ z. z)) = λ g. refl in
+    let check : Id ℕ (f (λ k. k 3)) 3 = refl in
+    zero
+
+-- admit
+third_order_swap : ℕ
+third_order_swap =
+    let f : (((ℕ → ℕ → ℕ) → ℕ) → ℕ) = _ in
+    let e : (g : (ℕ → ℕ → ℕ) → ℕ) → Id ℕ (f (λ k. g (λ a b. k b a))) (g (λ x y. add x (dbl y))) = λ g. refl in
+    let check : Id ℕ (f (λ k. k 1 2)) 4 = refl in
+    zero
+
+-- admit
+third_order_curry : ℕ
+third_order_curry =
+    let f : (((ℕ → ℕ → ℕ) → ℕ) → ℕ) = _ in
+    let e : (g : (ℕ × ℕ → ℕ) → ℕ) → Id ℕ (f (λ k. g (λ p. k p.0 p.1))) (g (λ q. add q.0 (dbl q.1))) = λ g. refl in
+    let check : Id ℕ (f (λ k. k 1 2)) 5 = refl in
+    zero
+
+-- Opening calls behind nested patterns
+
+-- admit
+open_behind_call_pair : ℕ
+open_behind_call_pair =
+    let f : ℕ × ℕ → ℕ = _ in
+    let e : (x y : ℕ) → Id ℕ (f (x, y)) (add (first (x, y)) y) = λ x y. refl in
+    let check : Id ℕ (f (1, 2)) 3 = refl in
+    zero
+
+-- admit
+open_drops_partial_lam : ℕ
+open_drops_partial_lam =
+    let f : (ℕ → ℕ) → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ × ℕ) (a : ℕ) → Id ℕ (f (λ x. (g x).0) a) (K ((g a).0) ((g a).1)) = λ g a. refl in
+    let check : Id ℕ (f suc 2) 3 = refl in
+    zero
+
+-- Negative / MGU-soundness / non-linearity / scope-escape tests
+
+-- refuse Unsolved
+neg_lam_identity : ℕ
+neg_lam_identity =
+    let f : (ℕ → ℕ) → ℕ = _ in
+    let e : Id ℕ (f (λ x. x)) zero = refl in
+    zero
+
+-- refuse Unsolved
+neg_lam_const_lit : ℕ
+neg_lam_const_lit =
+    let f : (ℕ → ℕ) → ℕ = _ in
+    let e : Id ℕ (f (λ x. zero)) zero = refl in
+    zero
+
+-- refuse Unsolved
+neg_lam_const_var : ℕ
+neg_lam_const_var =
+    let f : (ℕ → ℕ) → ℕ = _ in
+    let e : (c : ℕ) → Id ℕ (f (λ x. c)) c = λ c. refl in
+    zero
+
+-- refuse Unsolved
+neg_lam_nonlinear_arg : ℕ
+neg_lam_nonlinear_arg =
+    let f : (ℕ → ℕ) → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ → ℕ) (a : ℕ) → Id ℕ (f (λ x. g x x) a) (g a a) = λ g a. refl in
+    zero
+
+-- refuse Unsolved
+neg_lam_extra_outer_arg : ℕ
+neg_lam_extra_outer_arg =
+    let f : (ℕ → ℕ) → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ → ℕ) (a b : ℕ) → Id ℕ (f (λ x. g x a) b) (g b a) = λ g a b. refl in
+    zero
+
+-- refuse Unsolved
+neg_lam_partial_other_proj : ℕ
+neg_lam_partial_other_proj =
+    let f : (ℕ → ℕ) → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ × ℕ) (a : ℕ) → Id ℕ (f (λ x. (g x).0) a) ((g a).1) = λ g a. refl in
+    zero
+
+-- refuse Unsolved
+neg_lam_partial_whole : ℕ
+neg_lam_partial_whole =
+    let f : (ℕ → ℕ) → ℕ → ℕ × ℕ = _ in
+    let e : (g : ℕ → ℕ × ℕ) (a : ℕ) → Id (ℕ × ℕ) (f (λ x. (g x).0) a) (g a) = λ g a. refl in
+    zero
+
+-- refuse TypeMismatch
+neg_lam_partial_out_of_scope_arg : ℕ
+neg_lam_partial_out_of_scope_arg =
+    let f : (ℕ → ℕ) → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ × ℕ) (a b : ℕ) → Id ℕ (f (λ x. (g x).0) a) ((g b).0) = λ g a b. refl in
+    zero
+
+-- refuse Unsolved
+neg_pair_dup : ℕ
+neg_pair_dup =
+    let f : ℕ × ℕ → ℕ = _ in
+    let e : (x : ℕ) → Id ℕ (f (x, x)) x = λ x. refl in
+    zero
+
+-- admit
+neg_pair_dup_later : ℕ
+neg_pair_dup_later =
+    let f : ℕ × ℕ → ℕ = _ in
+    let e : (x : ℕ) → Id ℕ (f (x, x)) x = λ x. refl in
+    let e : (x y : ℕ) → Id ℕ (f (x, y)) y = λ x y. refl in
+    zero
+
+-- refuse Unsolved
+neg_pair_and_var : ℕ
+neg_pair_and_var =
+    let f : ℕ × ℕ → ℕ → ℕ = _ in
+    let e : (x y : ℕ) → Id ℕ (f (x, y) x) y = λ x y. refl in
+    zero
+
+-- refuse Unsolved
+neg_pair_and_var_dep : ℕ
+neg_pair_and_var_dep =
+    let f : (p : ℕ × ℕ) (q : ℕ × ℕ) (v : Vec ℕ p.0) → Vec ℕ q.0 = _ in
+    let e : (x y z : ℕ) (v : Vec ℕ x) → Id (Vec ℕ x) (f (x, y) (x, z) v) v = λ x y z v. refl in
+    zero
+
+-- refuse Unsolved
+neg_lam_dep_nonlinear : ℕ
+neg_lam_dep_nonlinear =
+    let f : (x y : ℕ) (h : ℕ → Vec ℕ x → ℕ) (w : Vec ℕ y) → ℕ = _ in
+    let e : (n : ℕ) (g : Vec ℕ n → ℕ → ℕ) (w : Vec ℕ n) → Id ℕ (f n n (λ k v. g v k) w) (g w zero) = λ n g w. refl in
+    zero
+
+-- refuse Unsolved
+neg_proj_dup_dep : ℕ
+neg_proj_dup_dep =
+    let f : (x y : ℕ) (v : Vec ℕ x) → Vec ℕ y = _ in
+    let e : (p : Sig) → Id (Vec ℕ p.n) (f p.n p.n p.v) p.v = λ p. refl in
+    zero
+
+-- refuse Unsolved
+neg_proj_missing_field : (g : ℕ × ℕ → ℕ) → ℕ
+neg_proj_missing_field g =
+    let f : ℕ → ℕ = _ in
+    let e : (p : ℕ × ℕ) → Id ℕ (f p.0) (g p) = λ p. refl in
+    zero
+
+-- refuse Unsolved
+neg_lam_pair_split_partial : ℕ
+neg_lam_pair_split_partial =
+    let f : (ℕ × ℕ → ℕ × ℕ) → ℕ × ℕ = _ in
+    let e : (g h : ℕ → ℕ) → Id (ℕ × ℕ) (f (λ p. (g p.0, h p.1))) ((g 1, h 2)) = λ g h. refl in
+    zero
+
+-- Additional stress tests: placed entries, multi-level merges, 3rd-order merges, pruning, cubical
+
+-- admit
+lam_swap_placed_own : ℕ
+lam_swap_placed_own =
+    let f : (ℕ → ℕ → ℕ) → ℕ → ℕ → ℕ = λ h a b. _ in
+    let e : (g : ℕ → ℕ → ℕ) (a b : ℕ) → Id ℕ (f (λ x y. g y x) a b) (g a b) = λ g a b. refl in
+    let check : Id ℕ (f (λ x y. add x (dbl y)) 1 2) 4 = refl in
+    zero
+
+-- admit
+lam_app_proj_app_merge_whole : ℕ
+lam_app_proj_app_merge_whole =
+    let f : (ℕ → ℕ → ℕ) → (ℕ → ℕ → ℕ) → ℕ → (ℕ → ℕ) × (ℕ → ℕ) = _ in
+    let e : (g : ℕ → (ℕ → ℕ) × (ℕ → ℕ)) (a : ℕ) → Id ((ℕ → ℕ) × (ℕ → ℕ)) (f (λ x y. (g x).0 y) (λ x y. (g x).1 y) a) (g a) = λ g a. refl in
+    let check : Id ℕ ((f add (λ x y. dbl x) 2).0 3) 5 = refl in
+    let check2 : Id ℕ ((f add (λ x y. dbl x) 2).1 3) 4 = refl in
+    zero
+
+-- admit
+third_order_merge_record_under_lam : ℕ
+third_order_merge_record_under_lam =
+    let f : (((ℕ → ℕ × ℕ) → ℕ) → ℕ) = _ in
+    let e : (g : (ℕ → ℕ) × (ℕ → ℕ) → ℕ) → Id ℕ (f (λ h. g (λ x. (h x).0, λ x. (h x).1))) (g (suc, dbl)) = λ g. refl in
+    let check : Id ℕ (f (λ h. add (h 2).0 (h 2).1)) 7 = refl in
+    zero
+
+-- admit
+nested_pair_prunes_rhs_meta : ℕ
+nested_pair_prunes_rhs_meta =
+    let f : ℕ × ℕ → ℕ = _ in
+    let m : ℕ → ℕ → ℕ = λ x y. _ in
+    let e : (x y z : ℕ) → Id ℕ (f (x, y)) (m x z) = λ x y z. refl in
+    let e2 : (x : ℕ) → Id ℕ (f (x, zero)) (suc x) = λ x. refl in
+    let check : Id ℕ (f (2, 5)) 3 = refl in
+    zero
+
+-- refuse Unsolved
+neg_prefix_and_pair_overlap : ℕ
+neg_prefix_and_pair_overlap =
+    let e : ℕ → ℕ = λ x.
+        let f : ℕ × ℕ → ℕ = _ in
+        let q : (y : ℕ) → Id ℕ (f (x, y)) y = λ y. refl in
+        zero
+    in
+    zero
+
+-- admit
+prefix_and_pair_overlap_unused : ℕ
+prefix_and_pair_overlap_unused =
+    let e : ℕ → ℕ = λ x.
+        let f : ℕ × ℕ → ℕ = _ in
+        let q : (y : ℕ) → Id ℕ (f (x, y)) 1 = λ y. refl in
+        zero
+    in
+    zero
+
+-- refuse Unsolved
+neg_third_order_nonlinear : ℕ
+neg_third_order_nonlinear =
+    let f : (((ℕ → ℕ) → ℕ) → ℕ) = _ in
+    let e : (g : (ℕ → ℕ × ℕ) → ℕ) → Id ℕ (f (λ k. g (λ x. (k x, k x)))) (g (λ x. (x, x))) = λ g. refl in
+    zero
+
+-- refuse Unsolved
+neg_lam_proj_dup : ℕ
+neg_lam_proj_dup =
+    let f : (ℕ × ℕ → ℕ) → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ → ℕ) (a : ℕ) → Id ℕ (f (λ p. g p.0 p.0) a) (g a a) = λ g a. refl in
+    zero
+
+-- admit
+cube_eta_line_still_works : ℕ
+cube_eta_line_still_works =
+    let f : ((𝕀 → ℕ) → ℕ) = _ in
+    let e : (q : 𝕀 → ℕ) → Id ℕ (f (λ i. q i)) (q 0) = λ q. refl in
+    zero
+
+-- refuse Unsolved
+neg_cube_const_line : ℕ
+neg_cube_const_line =
+    let f : ((𝕀 → ℕ) → ℕ) = _ in
+    let e : (q : 𝕀 → ℕ) → Id ℕ (f (λ i. q 0)) (q 0) = λ q. refl in
+    zero
+
+-- Mixed application and projection spines
+
+-- admit
+proj_mixed_app_proj_app : ℕ
+proj_mixed_app_proj_app =
+    let f : ℕ → (ℕ → ℕ) × ℕ = _ in
+    let e1 : (x y : ℕ) → Id ℕ ((f x).0 y) (add x (dbl y)) = λ x y. refl in
+    let e2 : (x : ℕ) → Id ℕ (f x).1 (suc x) = λ x. refl in
+    let c1 : Id ℕ ((f 1).0 2) 5 = refl in
+    let c2 : Id ℕ (f 3).1 4 = refl in
+    zero
+
+-- admit
+proj_nested_pair_args : ℕ
+proj_nested_pair_args =
+    let f : ℕ × ℕ → (ℕ × ℕ → ℕ) × ℕ = _ in
+    let e1 : (a b c d : ℕ) → Id ℕ ((f (a, b)).0 (c, d)) (add a (add b (add c d))) = λ a b c d. refl in
+    let e2 : (a b : ℕ) → Id ℕ (f (a, b)).1 a = λ a b. refl in
+    let c1 : Id ℕ ((f (1, 2)).0 (3, 4)) 10 = refl in
+    let c2 : Id ℕ (f (5, 6)).1 5 = refl in
+    zero
+
+-- admit
+proj_deep_nested : ℕ
+proj_deep_nested =
+    let p : (ℕ × ℕ) × ℕ = _ in
+    let e1 : Id ℕ p.0.1 2 = refl in
+    let e2 : Id ℕ p.0.0 1 = refl in
+    let e3 : Id ℕ p.1 3 = refl in
+    let c : Id ((ℕ × ℕ) × ℕ) p ((1, 2), 3) = refl in
+    zero
+
+-- admit
+proj_dependent_sig_snd_first : ℕ
+proj_dependent_sig_snd_first =
+    let p : Sig = _ in
+    let e1 : Id ℕ (vlen p.n p.v) (vlen 1 (vcons 2 vnil)) = refl in
+    let e2 : Id ℕ p.n 1 = refl in
+    let e3 : Id (Vec ℕ 1) p.v (vcons 2 vnil) = refl in
+    let c : Id Sig p (record { n = 1; v = vcons 2 vnil }) = refl in
+    zero
+
+-- admit
+proj_eta_d2_self_rec : ℕ
+proj_eta_d2_self_rec =
+    let p : ℕ × ℕ = _ in
+    let e : Id (ℕ × ℕ) p (zero, p.0) = refl in
+    let c : Id (ℕ × ℕ) p (zero, zero) = refl in
+    zero

@@ -44,7 +44,7 @@ c1_eta_expanded =
     let e : (h : ℕ → ℕ) → Id ℕ (p (λ x. h x)) (h zero) = λ h. refl in
     zero
 
--- refuse Unsolved forced
+-- admit
 c1_eta_pair : ℕ
 c1_eta_pair =
     let p : ℕ × ℕ → ℕ = _ in
@@ -128,7 +128,7 @@ c2_computes_away =
     let e : (p : ℕ × ℕ) → Id ℕ (f p.0) (K 1 p.1) = λ p. refl in
     zero
 
--- refuse Unsolved forced
+-- admit
 c2_computes_away_frame : ℕ
 c2_computes_away_frame =
     let f : ℕ → ℕ = _ in
@@ -142,14 +142,14 @@ c2_other =
     let e : (p : ℕ × ℕ) → Id ℕ (f p.0) p.1 = λ p. refl in
     zero
 
--- refuse Unsolved forced
+-- admit
 c2_whole : (g : ℕ × ℕ → ℕ) → ℕ
 c2_whole g =
     let f : ℕ → ℕ → ℕ = _ in
     let e : (p : ℕ × ℕ) → Id ℕ (f p.0 p.1) (g p) = λ p. refl in
     zero
 
--- refuse Unsolved forced
+-- admit
 c2_behind_a_call : ℕ
 c2_behind_a_call =
     let f : ℕ → ℕ = _ in

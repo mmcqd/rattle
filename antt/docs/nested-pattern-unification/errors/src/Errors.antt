@@ -1,0 +1,115 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Errors.antt: runnable negative showcase of the improved unification diagnostics.
+--
+-- Every declaration below is INTENTIONALLY ill-typed or underdetermined, so you can run
+-- `antt check` on this file to see each diagnostic live — and compare against upstream `main`.
+--
+--   1–2. `PartialRecord` (fixes `main`'s misleading "a variable occurs twice" on `f p.0 ≟ p.1`,
+--        and replaces generic `NonPatternSpine` on `f (λ x. (g x).0) a ≟ (g a).1`)
+--   3.   `UnusedPatternBinder` (`f (λ x. c) ≟ c`)
+--   4.   `PartialPatternBinder` (`f (λ p. (g p.0, h p.1)) ≟ (g 0, h 0)`)
+--   5.   `NestedNonLinear` (`f (λ x. g x x) a ≟ g a a`)
+--   6.   `CapturedInPattern` (`f (λ x. g x a) b ≟ g b a`)
+--   7.   `BoundHeadInPattern` (`f (λ x. x) ≟ 0`)
+--   8–9. Immediate rigid `OutOfScope` `TypeMismatch` (naming the exact escaping variable `z`/`b`)
+--        behind nested pair and λ-projection patterns — where `main` left an unsolved hole!
+--   10.  Immediate rigid `Occurs` `TypeMismatch` ("would have to contain itself") behind a pair
+--        pattern — where `main` left an unsolved hole!
+--
+-- Run with:
+--   antt check docs/nested-pattern-unification/errors/src/Errors.antt
+
+from std.Nat use suc, zero, ℕ
+from std.Path use refl, ◌≡◌
+
+-- 1. PartialRecord (flat projection):
+--    `main` wrongly says: "a variable occurs twice among the metavariable's arguments"
+--    nested says:         "the other side needs a field or whole record that the metavariable only receives partially"
+pub err_partial_record : ℕ
+err_partial_record =
+    let f : ℕ → ℕ = _ in
+    let e : (p : ℕ × ℕ) → f p.0 ≡ p.1 = λ p. refl in
+    zero
+
+-- 2. PartialRecord (projection inside λ):
+--    `main` says: "the metavariable is applied to something other than distinct variables"
+--    nested says: "the other side needs a field or whole record that the metavariable only receives partially"
+pub err_partial_lam_record : ℕ
+err_partial_lam_record =
+    let f : (ℕ → ℕ) → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ × ℕ) (a : ℕ) → f (λ x. (g x).0) a ≡ (g a).1 = λ g a. refl in
+    zero
+
+-- 3. UnusedPatternBinder:
+--    `main` says: "the metavariable is applied to something other than distinct variables"
+--    nested says: "a λ-argument of the metavariable does not use one of its binders"
+pub err_unused_binder : ℕ
+err_unused_binder =
+    let f : (ℕ → ℕ) → ℕ = _ in
+    let e : (c : ℕ) → f (λ x. c) ≡ c = λ c. refl in
+    zero
+
+-- 4. PartialPatternBinder:
+--    `main` says: "the metavariable is applied to something other than distinct variables"
+--    nested says: "a λ-argument of the metavariable only passes part of one of its binders to the head, so it cannot be inverted"
+pub err_partial_binder : ℕ
+err_partial_binder =
+    let f : (ℕ × ℕ → ℕ × ℕ) → ℕ × ℕ = _ in
+    let e : (g h : ℕ → ℕ) → f (λ p. (g p.0, h p.1)) ≡ (g zero, h zero) = λ g h. refl in
+    zero
+
+-- 5. NestedNonLinear:
+--    `main` says: "the metavariable is applied to something other than distinct variables"
+--    nested says: "a binder occurs twice inside a λ-argument of the metavariable, so that argument cannot be inverted"
+pub err_nested_nonlinear : ℕ
+err_nested_nonlinear =
+    let f : (ℕ → ℕ) → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ → ℕ) (a : ℕ) → f (λ x. g x x) a ≡ g a a = λ g a. refl in
+    zero
+
+-- 6. CapturedInPattern:
+--    `main` says: "the metavariable is applied to something other than distinct variables"
+--    nested says: "an argument inside a λ-argument of the metavariable names a variable bound outside that λ, so it cannot be inverted"
+pub err_captured_outer : ℕ
+err_captured_outer =
+    let f : (ℕ → ℕ) → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ → ℕ) (a b : ℕ) → f (λ x. g x a) b ≡ g b a = λ g a b. refl in
+    zero
+
+-- 7. BoundHeadInPattern:
+--    `main` says: "the metavariable is applied to something other than distinct variables"
+--    nested says: "a λ-argument of the metavariable returns or applies its own binder rather than an outer variable"
+pub err_bound_head : ℕ
+err_bound_head =
+    let f : (ℕ → ℕ) → ℕ = _ in
+    let e : f (λ x. x) ≡ zero = refl in
+    zero
+
+-- 8. Immediate rigid OutOfScope behind a pair pattern:
+--    `main` leaves `?0` unsolved ("applied to something other than distinct variables")
+--    nested rejects immediately with TypeMismatch naming `z`!
+pub err_scope_in_pair : ℕ
+err_scope_in_pair =
+    let f : ℕ × ℕ → ℕ = _ in
+    let e : (x y z : ℕ) → f (x, y) ≡ z = λ x y z. refl in
+    zero
+
+-- 9. Immediate rigid OutOfScope behind a λ-projection pattern:
+--    `main` leaves `?0` unsolved ("applied to something other than distinct variables")
+--    nested rejects immediately with TypeMismatch naming `b`!
+pub err_scope_in_partial_lam : ℕ
+err_scope_in_partial_lam =
+    let f : (ℕ → ℕ) → ℕ → ℕ = _ in
+    let e : (g : ℕ → ℕ × ℕ) (a b : ℕ) → f (λ x. (g x).0) a ≡ (g b).0 = λ g a b. refl in
+    zero
+
+-- 10. Immediate rigid Occurs check behind a pair pattern:
+--     `main` leaves `?0` unsolved ("applied to something other than distinct variables")
+--     nested rejects immediately with TypeMismatch ("would have to contain itself")!
+pub err_occurs_in_pair : ℕ
+err_occurs_in_pair =
+    let f : ℕ × ℕ → ℕ = _ in
+    let e : (x y : ℕ) → f (x, y) ≡ suc (f (x, y)) = λ x y. refl in
+    zero

@@ -5,7 +5,7 @@
 A *blank* is a metavariable.
 One law governs this chapter: **each step takes the most general solution or none**, so a blank is solved only when it is forced, and two orders of work that both solve everything give convertible solutions (Slattery–Sterling §1.2.5, Lemma 3.19).
 Which orders solve everything is not indifferent: a blank that takes a stuck term whole is committed to it, so `b ≡ f a x`, `b ≡ zero`, `a ≡ b` is left open, and is solved with the first equation last.
-The rules are Miller's patterns with pruning and η for records (Abel–Pientka, *Higher-order dynamic pattern unification for dependent types and records*), over contextual blanks (Nanevski–Pfenning–Pientka), with Norell's guarded terms (thesis, chapter 3).
+The rules are Miller's patterns with pruning, η for records, and nested pattern inversion (Abel–Pientka, *Higher-order dynamic pattern unification for dependent types and records*; Kovács–Bocquet, *Nested pattern unification*), over contextual blanks (Nanevski–Pfenning–Pientka), with Norell's guarded terms (thesis, chapter 3).
 
 Notation: `?m[σ] ā` is the blank `?m` at the environment `σ` under the frames `ā`.
 A comparison *waits* when it is kept and run again later.
@@ -56,11 +56,17 @@ Code: `antt-refiner` (`wait`, `unify/`, `levels`, `open`) over `antt-values` (`b
 `?m[σ] ā ≡ t` gives `?m ≔ λ x̄. t` under five conditions.
 
 1. *Pattern* (C1).
-   Each entry and argument computes to a variable, up to η for functions (`λ x. h x` is `h`; `(h.0, h.1)` is not): a term, a dimension, or a cofibration variable that is not assumed.
-   A projection `p.0` counts as a variable if `p` is absent and no other such path lies above or below it (C2).
+   Each entry and argument computes to a variable (a term, dimension, or unassumed cofibration variable, up to η for functions: `λ x. h x` is `h`), or — at a term variable place — to a nested pattern (C2):
+   - an η-record (including a 0-field record, which constrains nothing) whose fields invert recursively against projections of that place;
+   - a λ-abstraction over term binders whose body inverts recursively against the place applied to those binders; or
+   - a neutral `x·s̄` whose head `x` is a term variable in scope and whose spine `s̄` is a sequence of record projections and applications to nested patterns that invert the enclosing λ-binders linearly and without capturing outer variables.
+   Each neutral records a partial substitution along `s̄` for `x`.
+   Disjoint paths into the same variable merge — so `?f p.0 p.1 ≡ g p` reassembles `p ↦ (x₀, x₁)` and solves `?f ≔ λ a b. g (a, b)`, and `?P (λ x. (k x).0) (λ x. (k x).1) ≡ Q k` reassembles `k ↦ λ x. (x₀ x, x₁ x)`.
+   When `t` reads a variable whose partial substitution is incomplete along that path (a missing field, or the whole record when only some fields were given), the pair waits as a partial record rather than refusing.
    An entry that is stuck on a blank waits for it.
 2. *Repeated variables* (C3).
-   The places of a repeated term variable go, if the types allow it and `t` does not name it.
+   Two occurrences of the same variable — or two overlapping paths into the same variable (such as `p` with `p.0`, or `p.0` twice) — collide at the overlapping subtree, marking all destination places involved as repeated; disjoint paths into the same variable do not collide.
+   The places of a repeated term variable go, if the types allow it and `t` does not name it (dropping any partial-substitution leaf whose place goes).
    At the last stage of a horizon this holds for repeats among the arguments too, and a variable whose type rests on a place that goes, goes with it.
    A type rests on a variable if it does not convert with its copy at a new one.
    A repeated dimension or cofibration waits.
