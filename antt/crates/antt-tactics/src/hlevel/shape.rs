@@ -3,8 +3,8 @@
 
 //! A record as nested pairs, and a data type as the sum of its constructors' fields: the rules that a goal's own shape gives.
 
-use super::leads::DECIDED;
-use super::{ALWAYS, EMPTY, LEVELS};
+use super::higher;
+use super::leads::LevelKind;
 use crate::added::*;
 use crate::search::fit::Shaped;
 use crate::tc::Tc;
@@ -26,6 +26,8 @@ pub struct Cases {
     pub sums: Option<Vec<Sum>>,
     /// it has been asked of a data type that it is a set
     pub a_set: bool,
+    /// it has been asked of a data type that it has a higher h-level (`k >= 3`)
+    pub higher: bool,
     /// of the data type that was last seen as a sum: whether it is itself one of `sums`, and whether one of them was used
     pub last: (bool, bool),
     /// a record has been seen in halves
@@ -62,7 +64,7 @@ fn parts_of_the_halves<T: Copy>(whole: T, n: usize, half: &mut dyn FnMut(T, usiz
 /// A type as sums and pairs.
 pub trait Shapes {
     fn a_sum(&mut self, d: DataId) -> Option<Sum>;
-    fn of_levels(&mut self, which: usize, levels: &[Level]) -> Option<Tm>;
+    fn derive_def(&mut self, name: &str, levels: &[Level]) -> Option<Tm>;
     fn kan(&mut self, cx: Cx, ty: Tm) -> Option<Level>;
     fn pair(&mut self) -> (Labels, [Name; 2]);
     fn lam(&mut self, body: Tm) -> Tm;
@@ -98,6 +100,8 @@ pub trait Shapes {
         cases: &mut Cases,
         way: Option<usize>,
     ) -> Option<Shaped>;
+    fn by_step_up(&mut self, cx: Cx, goal: Val) -> Option<Shaped>;
+    fn by_path_down(&mut self, cx: Cx, goal: Val) -> Option<Shaped>;
 }
 
 /// The arguments of a data type in head form, each at its type. (The type's own term may be the name of a `let`.)
@@ -120,8 +124,8 @@ impl<'h> Shapes for Tc<'_, 'h> {
         Some((d, [takes(0)?, takes(1)?]))
     }
 
-    fn of_levels(&mut self, which: usize, levels: &[Level]) -> Option<Tm> {
-        let d = self.built_in(&format!("Prim.Derive.{}", LEVELS[which]))?;
+    fn derive_def(&mut self, name: &str, levels: &[Level]) -> Option<Tm> {
+        let d = self.built_in(&format!("Prim.Derive.{name}"))?;
         Some(self.def(d, levels))
     }
 
@@ -221,7 +225,7 @@ impl<'h> Shapes for Tc<'_, 'h> {
         let motive = self.lam(motive);
         let (ty, from, methods) = match cons {
             [] => {
-                let lemma = self.of_levels(EMPTY, &[])?;
+                let lemma = self.derive_def("⊥_prop", &[])?;
                 let says = self.m.type_of_reference(lemma)?;
                 let empty = *self.m.terms.app(says)?.1.last()?;
                 let Node::Data(d, sort, _) = self.m.node(empty) else {
@@ -256,12 +260,18 @@ impl<'h> Shapes for Tc<'_, 'h> {
                     self.summed(cx, (data, level), right, sum)?,
                 );
                 let (it, terms, zero) = (self.m.data(d), self.m.terms, self.m.level_nat(0));
-                let side = |p| {
-                    (0..2).find(|&side| matches!(terms.node(it.params[side]), Node::Type(l) if terms.atom(l) == Some((p, 0))))
-                };
-                let mut levels = Vec::from_iter(
-                    (0..it.levels).map(|p| side(p).map_or(zero, |side| [left.1, right.1][side])),
-                );
+                let mut levels = Vec::with_capacity(it.levels as usize);
+                for p in 0..it.levels {
+                    let mut chosen: Option<Level> = None;
+                    for side in 0..2 {
+                        if matches!(terms.node(it.params[side]), Node::Type(l) if terms.atom(l) == Some((p, 0)))
+                        {
+                            let s = [left.1, right.1][side];
+                            chosen = Some(chosen.map_or(s, |prev| self.m.level_max(prev, s)));
+                        }
+                    }
+                    levels.push(chosen.unwrap_or(zero));
+                }
                 let own = self.m.levels(&levels);
                 levels.push(level);
                 let (former, all) = (
@@ -340,7 +350,7 @@ impl<'h> Shapes for Tc<'_, 'h> {
         };
         // by a call with a name, so that the sum is not computed again for each case
         let (above, universe) = (self.m.level_succ(its_level), self.mk(Node::Type(its_level)));
-        let always = self.of_levels(ALWAYS, &[level, above])?;
+        let always = self.derive_def("always", &[level, above])?;
         let constant = self.app(always, &[data, universe, summed]);
         let to = by_cases(self, 0, its_level, constant, &bodies);
         // the path stands under the two functions and the element
@@ -419,10 +429,40 @@ impl<'h> Shapes for Tc<'_, 'h> {
         cases: &mut Cases,
         way: Option<usize>,
     ) -> Option<Shaped> {
-        let (ty, level) = self.level_of(cx, goal)?;
-        let (decided, head) = (level == DECIDED, self.m.force(ty));
-        let ends = if decided { 2 } else { 2 * level as usize };
-        if level > 1
+        let (ty, kind) = self.level_of(cx, goal)?;
+        let (decided, head) = (kind == LevelKind::Discrete, self.m.force(ty));
+        let ends = kind.ends();
+
+        // Direct Id, higher-level, and PathP shape rules (only on the main pass, `way.is_none()`):
+        if way.is_none()
+            && let Some(rule) = higher::id_retract_rule(self, cx, head, kind)
+        {
+            return Some(rule);
+        }
+        if way.is_none()
+            && let LevelKind::HLevel(k) = kind
+        {
+            if self.ends(head).is_some() && self.a_plain_path(cx, head).is_none() {
+                return higher::path_p_retract_rule(self, cx, head, k);
+            }
+            if k >= 3 {
+                if self.term_pi(head).is_some() {
+                    return higher::pi_rule(self, cx, head, k);
+                }
+                if let View::RecTy(labels, _) = self.m.view(head)
+                    && labels == self.pair().0
+                {
+                    return higher::sigma_rule(self, cx, head, k);
+                }
+                if let View::Data(d, 0, ..) = self.m.view(head)
+                    && Some(d) == higher::or_data_id(self)
+                {
+                    return higher::or_rule(self, cx, head, k);
+                }
+            }
+        }
+
+        if matches!(kind, LevelKind::HLevel(2) | LevelKind::Discrete)
             && let View::Data(d, sort, ..) = self.m.view(head)
         {
             cases.met.extend(way.is_none().then_some(d));
@@ -457,7 +497,26 @@ impl<'h> Shapes for Tc<'_, 'h> {
             let all = self.open_some(whole, &[], usize::MAX).0.len();
             return Some((rule, whole, (0..all).map(|j| j + ends < all).collect()));
         }
+
+        if matches!(kind, LevelKind::HLevel(k) if k >= 3)
+            && matches!(self.m.view(head), View::Data(..))
+        {
+            cases.higher = true;
+        }
+
         let Some([pairs, to, from, back]) = self.as_pairs(cx, ty, cases, way)? else {
+            // Empty record (0 fields):
+            if kind == LevelKind::HLevel(0) {
+                let none = self.m.out().labels(&[]);
+                let pair = self.pair().0;
+                let empty = self.mk(Node::Rec(none, &[]));
+                let path = self.path(empty);
+                let contr = self.lam(path);
+                let body = self.mk(Node::Rec(pair, &[empty, contr]));
+                let written = self.m.quote(cx, goal);
+                let rule = self.mk(Node::The(written, body));
+                return Some((rule, self.infer(cx, rule).ok()?, Vec::new().into()));
+            }
             // no field: the first end, under the goal's arguments and one dimension for each level
             let end = self.index(ends + ends / 2 - 1);
             let mut body = (0..ends / 2).fold(end, |t, _| self.path(t));
@@ -472,9 +531,23 @@ impl<'h> Shapes for Tc<'_, 'h> {
             let rule = self.mk(Node::The(written, body));
             return Some((rule, self.infer(cx, rule).ok()?, vec![false; ends].into()));
         };
+
+        if let LevelKind::HLevel(k) = kind
+            && k >= 3
+        {
+            return higher::retract_rule(self, cx, ty, [pairs, to, from, back], k);
+        }
+
+        let retract_name = match kind {
+            LevelKind::HLevel(0) => "retract_contr",
+            LevelKind::HLevel(1) => "retract_prop",
+            LevelKind::HLevel(2) => "retract_set",
+            LevelKind::Discrete => "retract_discrete",
+            LevelKind::HLevel(_) => unreachable!(),
+        };
         let record = self.m.quote(cx, ty);
         let levels = [self.kan(cx, record)?, self.kan(cx, pairs)?];
-        let retract = self.of_levels(level as usize - 1, &levels)?;
+        let retract = self.derive_def(retract_name, &levels)?;
         let (d, levels) = self.m.terms.def(retract)?;
         let mut whole = self.m.def_type(d, Lenv::new(levels, cx.held()));
         // past these five arguments the lemma's type names neither function nor the proof
@@ -500,5 +573,19 @@ impl<'h> Shapes for Tc<'_, 'h> {
             whole,
             (0..=ends).map(|j| j == 0).collect(),
         ))
+    }
+
+    fn by_step_up(&mut self, cx: Cx, goal: Val) -> Option<Shaped> {
+        let (ty, LevelKind::HLevel(k)) = self.level_of(cx, goal)? else {
+            return None;
+        };
+        higher::step_up_rule(self, cx, ty, k)
+    }
+
+    fn by_path_down(&mut self, cx: Cx, goal: Val) -> Option<Shaped> {
+        if let Some((ty, LevelKind::HLevel(k))) = self.level_of(cx, goal) {
+            return higher::path_down_rule(self, cx, ty, k);
+        }
+        higher::prop_path_p_rule(self, cx, goal)
     }
 }

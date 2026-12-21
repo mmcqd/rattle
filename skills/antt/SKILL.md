@@ -178,7 +178,7 @@ Slips that AnTT may accept with another meaning:
 
 ## Which tactic
 
-Each takes a list `(lemma, h x)`. `omega`, `grind`, `grind_qf`, `cc`, `search` and `hlevel` also read the hypotheses in scope, and `only (…)` keeps those out. `rw`, `simp` and `grw` go by their list alone, and take no `only`. As an argument, put a call with a list in parentheses: `f (omega h) x`.
+Each takes a list `(lemma, h x)`. `omega`, `grind`, `grind_qf`, `cc`, `search` and `hlevel` also read the hypotheses in scope, and `only (…)` keeps those out. `rw`, `simp`, `grw` and `ext` take no `only`. As an argument, put a call with a list in parentheses: `f (omega h) x`.
 
 | goal | call |
 |---|---|
@@ -190,7 +190,8 @@ Each takes a list `(lemma, h x)`. `omega`, `grind`, `grind_qf`, `cc`, `search` a
 | `a ≡ b` from equations; constructors apart or injective | `cc` |
 | rewrite once, or until nothing fits | `rw L t`, `simp L t` |
 | apply lemmas backward; a record of easy facts | `search L` |
-| `IsProp T`, `IsSet T`, `Discrete T` | `hlevel`, `hlevel le_prop` (`native.Bridge`) |
+| `IsContr T`, `IsProp T`, `IsSet T`, higher n-types, `PathP`, `Id`, `Discrete T` | `hlevel`, `hlevel le_prop` (`native.Bridge`), `hlevel hlevels` (`std.HLevel.Hierarchy`) |
+| `Path` / `PathP` between functions, records, tuples, or props | `ext`, `ext t`, `ext by L t` (`ext ?` shows what is left) |
 | rewrite under `≤` | `grw (le_trans, h) t` |
 | several tries | `first_of (assumption, omega)`, cheap calls first |
 | ring, field, linarith | functions of `lib/solver`; see the last section of `lib/README.md` |

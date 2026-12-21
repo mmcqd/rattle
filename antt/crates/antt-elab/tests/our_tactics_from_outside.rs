@@ -82,7 +82,7 @@ impl Plugin for Ours {
 }
 
 const PRE: &str = "\
-from Ours.Tactics use turn as rw', rw as rw⁻¹', cc as simp', first_of as search', search as first_of'
+from Ours.Tactics use turn as rw', rw as rw⁻¹', cc as simp', first_of as search', search as first_of', ext as ext'
 
 data ℕ : Type 0 where
   zero : ℕ
@@ -137,6 +137,7 @@ fn they_are_all_here() {
             "assumption",
             "cap",
             "cc",
+            "ext",
             "first_of",
             "grind",
             "grind_qf",
@@ -166,6 +167,10 @@ fn they_work_as_a_plugins_tactics() {
     assert_eq!(said("t : ℕ → ℕ\nt n = first_of' (rw' zero, search')\n"), "");
     assert_eq!(
         said("t : (P : ℕ → Type 0) (k : ℕ) → P (k + zero) → P k\nt P k h = rw' +-zero at h\n"),
+        ""
+    );
+    assert_eq!(
+        said("t : (f g : ℕ → ℕ) → ((n : ℕ) → f n ≡ g n) → f ≡ g\nt f g h = ext' h\n"),
         ""
     );
     // a set is read by the plug-in's `simp`

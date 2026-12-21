@@ -349,7 +349,7 @@ impl<'x, 't, 'a, 'g, 'v> Maker<'x, 't, 'a, 'g, 'v> {
         let mut it = plugged
             .or_else(|| rewriting::refusal(self, code, at, fields))
             .or_else(|| {
-                of!(forms::Finding, cc::Finding, grind::told::Finding, grw::Finding, omega::Finding, rw::Finding, forms::simp::Finding,
+                of!(forms::Finding, cc::Finding, forms::ext::Finding, grind::told::Finding, grw::Finding, omega::Finding, rw::Finding, forms::simp::Finding,
                     matter::any_tactic::Finding; |it| At(at).found(it))
             })
             .or_else(|| {
@@ -812,7 +812,14 @@ impl Teller<'_, '_, '_, '_> {
                         shown.clipped(300).in_a_note()
                     ),
                 };
-                format!("`{}` rewrote the goal; its last argument is checked against what is left: {what}", name(self, 0))
+                let who = name(self, 0);
+                let is_ext = matches!(
+                    it.of.first(),
+                    Some(antt_tree::finding::Thing::Item(g))
+                        if crate::elab::forms::is_ext(self.el.tactic_of(GlobalId(g.0), 0).0.as_ref())
+                );
+                let verb = if is_ext { "reduced" } else { "rewrote" };
+                format!("`{who}` {verb} the goal; its last argument is checked against what is left: {what}")
             }
             OfACall::Decided(blank) => {
                 let m = self.meta(blank);

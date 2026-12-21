@@ -1,4 +1,4 @@
-# AnTT's primer, the fine print of §4.9 and §4.10: the tactics `rw`, `simp`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `assumption`, `reify`, `first_of`
+# AnTT's primer, the fine print of §4.9 and §4.10: the tactics `rw`, `simp`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `ext`, `assumption`, `reify`, `first_of`
 
 The short form is `primer.md`, beside this page, under the same section numbers.
 Read that first.
@@ -120,7 +120,7 @@ in_the_term : (P : ℕ → Type 0) (f : (m : ℕ) → P (zero + m)) (n : ℕ) �
 in_the_term P f n = rw zero-add at (f n)
 ```
 
-## 4.10 `simp`, `ruleset`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `assumption`, `reify`, `first_of`
+## 4.10 `simp`, `ruleset`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `ext`, `assumption`, `reify`, `first_of`
 
 ### `simp L t`: rewrite by all the equations of a list, until none fits
 
@@ -710,13 +710,15 @@ Where the goal asks for no value and no one reads the term, it learns from the c
 It first compares only calls near the goal; if that fails, it compares the others too, on a sixteenth of its steps.
 To get the list, probe: `{! grind len-append !}` has a note with the call of `grind_qf` that proves the same goal, if there is one.
 
-### `hlevel L`: `IsProp T`, `IsSet T` and `Discrete T` by the structure of `T`
+### `hlevel L`: `IsContr T`, `IsProp T`, `IsSet T`, higher n-types and `Discrete T` by the structure of `T`
 
-`hlevel`, or `hlevel (le_prop, ℕ_set)`, proves that a type is a proposition or a set, or that its equality is decidable. It has no depth and no count of steps, and tries every rule at every part.
+`hlevel`, or `hlevel (le_prop, ℕ_set)`, proves that a type is contractible, a proposition, a set, a higher n-type, or has decidable equality.
+It has no depth and no count of steps, and tries every rule at every part.
 
 1. It goes by what `T` computes to where the call stands, also under binders: `(n : ℕ) → IsProp (P n)`.
 2. A function type, a tuple and a record whose fields you can write follow from their parts, at any width and depth, dependent or not.
-   So do `⊥`, `∥ A ∥₁`, a path `a ≡ b` in a set, and a set from a proposition. None of these needs a list.
+   So do `Unit`, `⊥`, `∥ A ∥₁`, `Path`, `PathP` and `Id` at any concrete truncation level, and stepping up (`IsContr` → `IsProp` → `IsSet` → …). None of these needs a list.
+   For symbolic levels `IsOfHLevel (n + k) T`, list `hlevels` from `std.HLevel.Hierarchy`.
 3. Any part is also closed by a hypothesis or a listed term of its type, or by a lemma, listed or in reach, whose conclusion, as it computes, shows all its arguments but its premises.
 4. A data type `T` with no index and no path constructor is a set if its constructors' fields are, but for those that recur. The term is `T.set_by_fields`, which you can write too.
    It is a proposition by its fields if it has one constructor or none, no recursion, and stands outside `mutual`.
@@ -746,8 +748,7 @@ A call that has computed shows no argument: `(c : Code) → IsSet (El c)` serves
 An `unfolding` line makes calls compute too. Then call `hlevel` in a definition without the line, and unfold that definition where you compute with it.
 An argument that the goal does not show must be at hand; a dimension, or a level that only a call showed, is not found: list the lemma applied.
 A binder of a dimension is not entered: bind it in the clause.
-There is no rule for `PathP`: for a square in a set write `prop→path_p _ hlevel _ _` (`std.HLevel`).
-A record's field is no evidence until it is listed: `hlevel r.is_set`.
+Level-saying fields of record hypotheses (such as `r.is_set` or `D.hom_set`), and of functions into records (such as `λ q. (c.lower q).1`), are read automatically without listing them.
 An earlier part of a tuple or a record is a hypothesis of the later ones.
 Only the step limit, which it has to itself, or nesting too deep stops it. A record or tuple is taken in halves first, so hundreds of parts are cheap.
 If it needs an earlier part as a hypothesis, fails, or is asked for a code, the cost grows at least as the square of the parts, and about a thousand may meet the default limit.
@@ -757,6 +758,23 @@ t12 : (P : ℕ → Type 0)
     → ((n : ℕ) → IsProp (P n))
     → (k : ℕ) → IsProp (P k × ((n : ℕ) → P n → P (suc n)) × ¬ P zero)
 t12 P h k = hlevel
+```
+
+### `ext`, `ext t`, `ext by L t`: cubical extensionality for `Path` and `PathP`
+
+`ext` reduces a `Path` or `PathP` goal (also under leading term binders) recursively across functions, records, tuples, propositions and custom extensionality lemmas.
+Propositional goals and record or `Σ` fields whose type `hlevel` proves `IsProp` (including dependent `PathP` fields) are discharged automatically.
+If zero data fields remain, `ext` closes the goal outright; if one remains, `t` is checked directly against it; if several remain, `t` is checked against a flat tuple of their reduced goals.
+With no trailing term, `ext` closes what is left by reflexivity (`refl`) and fails with what remains otherwise.
+`ext ?` or `ext λ x. ?` shows the reduced goal as a hole; `antt info` at `ext` prints what it reduced to, which fields it dropped, and which listed entries it used.
+List extra h-level proofs or custom extensionality lemmas (or a `ruleset` of them) after `by`: `ext by HProp-ext (f, g)`.
+A custom lemma's h-level premises are discharged by `hlevel`, and its other premises are reduced recursively.
+Dependent-domain function `PathP` goals are reduced via `fun_ext_dep`.
+Like `hlevel`, `ext` reads level-saying fields of record hypotheses in reach, so `ext` on a homomorphism record drops law fields automatically once the target record is bound in reach.
+
+```antt
+t12_ext : (f g : ℕ → ℕ) → ((n : ℕ) → f n ≡ g n) → f ≡ g
+t12_ext f g h = ext λ n. h n
 ```
 
 ### `assumption L`: each part of the goal from what is at hand

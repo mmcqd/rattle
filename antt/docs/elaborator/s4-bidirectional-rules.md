@@ -417,16 +417,16 @@ A known fault is left: where a premise whose type has at most one element has no
 ### 4.13 Tactics and elaboration forms
 
 A **tactic** is an item of a module that stands for Rust code; its name is resolved as any name is.
-`Prim` exports `rw`, `rw⁻¹`, `simp`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `assumption`, `reify`, `first_of` and `cap`, and on the same terms the forms `V`, `vin`, `vproj`, `in_s` and `out_s` (which refuse), and the connectives of `Prim.Cof`; a plug-in may export others.
+`Prim` exports `rw`, `rw⁻¹`, `simp`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `ext`, `assumption`, `reify`, `first_of` and `cap`, and on the same terms the forms `V`, `vin`, `vproj`, `in_s` and `out_s` (which refuse), and the connectives of `Prim.Cof`; a plug-in may export others.
 A call gives an ordinary term, which the kernel checks.
 It depends on its goal, its context and what it lists, takes no names from a type's binders, and keeps no state.
 The departures: a tactic may answer two goals that convert differently, since it goes by how terms are written; a last word goes by what is known (R4.13.5); `search` and `grind` hold some means back where others read the term; hypotheses go by the text's names and order (R4.13.6); at a goal that is data the call chooses, mostly with a note.
 Code: `antt-refiner`'s `task/` (the call), `antt-tactics` (the tactics); `docs/primer-tactics.md` has the examples and fine print.
 
 **A call.**
-The name at the head of an application takes the items after it by one of its *shapes*, a row of places: a term, a *list* (one entry or a tuple; an entry may be marked `←`), or a word (`at`, `only`).
+The name at the head of an application takes the items after it by one of its *shapes*, a row of places: a term, a *list* (one entry or a tuple; an entry may be marked `←`), or a word (`at`, `by`, `only`).
 The longest shape that the items fill is taken; options (a word and a numeral) follow.
-Shapes: `L at h`, `L t`, `L` for `rw` and `simp`; `L t`, `L` for `rw⁻¹` and `grw`; a list of calls for `first_of`; a term for `cap`; `L` or nothing for `reify`, and, with or without `only`, for the other seven.
+Shapes: `L at h`, `L t`, `L` for `rw` and `simp`; `L t`, `L` for `rw⁻¹` and `grw`; `by L t`, `by L`, `t`, or nothing for `ext`; a list of calls for `first_of`; a term for `cap`; `L` or nothing for `reify`, and, with or without `only`, for the other seven.
 Options: `steps` for each of these that has a ceiling (R4.13.11); `depth`, `fits` and `parts` for `search`.
 An option's word is refused (`Scope`) if it is also a part of an operator in scope, or, behind a shape that synthesizes, a name there (one that a host lends too).
 Behind a bare call that has it too it is no option.
@@ -434,7 +434,7 @@ A plug-in's tactic has `steps` if it lists `tactic::STEPS`, and is then handed t
 
 - R4.13.1 A call is checked, at the goal that check has entered; `rw L at h`, `simp L at h` and `cap u` synthesize.
 - R4.13.2 The elaborator reads ALL the text, once, where the call stands: `h`, then the entries, each synthesized; `t` is read after the answer.
-  The bare name of a definition (or of a constructor, for `simp`, `search`, `hlevel`, `assumption`, `grind` and `reify`) is handed over unread, with what its blocks pass here (so is a whole path, with nothing passed); any other name, a field's too, is a term.
+  The bare name of a definition (or of a constructor, for `simp`, `search`, `hlevel`, `ext`, `assumption`, `grind` and `reify`) is handed over unread, with what its blocks pass here (so is a whole path, with nothing passed); any other name, a field's too, is a term.
   But for `rw`, `rw⁻¹`, `cc`, `grw` and `omega`, an entry keeps the implicit places after its last written argument.
 - R4.13.3 An entry's *own* blanks are those that its reading made and that nothing outside names.
   A tactic that matches (`rw`, `rw⁻¹`, `cc`) settles them.
@@ -448,7 +448,7 @@ A plug-in's tactic has `steps` if it lists `tactic::STEPS`, and is then handed t
   So it gives what the text with the solutions written in gives, in whatever order they were found.
 - R4.13.5 Else it has ONE last word, at the end of its text: at an open goal it refuses.
   **The door**, in a group with no hole: a call passes over nothing that is open (`RewriteUndetermined`, naming the blank), unless its tactic chooses nothing, or *passes over* and its goal (of `L at h`, the type of `h`) is no data.
-  These pass over: `rw`, `rw⁻¹`, `simp`, `cc`, `omega`, `hlevel`, and a plug-in's that says so.
+  These pass over: `rw`, `rw⁻¹`, `simp`, `cc`, `omega`, `hlevel`, `ext`, and a plug-in's that says so.
   For `rw`, `rw⁻¹` and `simp` data is plain data, with no statement in it; for the others also what holds such data, a sum or a variable's type in a field, or ends in a variable's type, a stuck one, or a path between types or between what holds types.
   The type is read through 64 parts; what lies deeper counts as data.
   For a tactic that takes no `only`, hypotheses that it does not name count only if it asks for them (always, if it is a plug-in's that sees all variables, but at a plain proposition: a path in a plain set, an empty type, a record of such or a function into such); it gets none while one is open, if it states a type, rewrites a path or what may hold data (in any part: data, a stuck type that is not sealed, a path between types, a type with indices, paths or recursion; not where the goal and each type that the group declares are propositions at sight, R4.13.8), or would look past the term of a call that waits; but a variable whose type has one element still serves `simp`.
@@ -527,7 +527,7 @@ As a last try (R4.13.7), where `simp` or `rw` would be refused, if no count has 
 **`rw L t`, `rw⁻¹ L t`, `rw L at h`.**
 An entry that ends in a path is an *equation* (`←`: the other way); one of no function type is also a *given*; a bare name that ends in no path has its calls *opened*, and a function is a *rule* for side conditions.
 One kind of function is no rule: a point constructor that is read as a term (as under a `let`), is given no explicit argument, and has no implicit field after an explicit one and none in `⦃ ⦄`.
-`simp`, `search`, `hlevel` and `grw` apply such a one all the same if it leaves something to find beyond what its blocks pass to its bare name.
+`simp`, `search`, `hlevel`, `ext` and `grw` apply such a one all the same if it leaves something to find beyond what its blocks pass to its bare name.
 The equations are applied once each, in order.
 For `e : a ≡ b` at `A`, a constant line (`RewriteNeedsPath`), and a Kan goal `G`:
 1. arguments left off are blanks;
@@ -620,7 +620,8 @@ Each match of a part of a key is counted, and once more for each 64 arguments of
 A hypothesis with a variable serves whole, at the variables that the goal binds, and at that at which two functions are compared.
 Where the goal asks for no value and no one reads the term, it learns from the cases that it closes, as `grind` does.
 
-**`hlevel L`** proves `IsProp T`, `IsSet T`, `Discrete T` and their like by rules whose premises speak of less than their goal, or of just the same, so it ends with no count; last, by the derived `set_by_fields` and `discrete_by_fields`.
+**`hlevel L`** proves `IsContr T`, `IsProp T`, `IsSet T`, higher n-types, `PathP`, `Id`, `Discrete T` and their like by rules whose premises speak of less than their goal, or of just the same, so it ends with no count; it also reads level-saying fields of record and `Π`-record hypotheses, and last applies the derived `set_by_fields` and `discrete_by_fields`.
+**`ext`** (`ext t`, `ext by L t`, `ext by L`) recursively reduces `Path` and `PathP` goals across functions (using `fun_ext_dep` for dependent domains), records, tuples, propositions (discharged via `hlevel`), and custom lemmas listed in `by L`; it checks `t` against what remains or closes by reflexivity.
 **`assumption L`** takes the constant path or a term at hand (entries, hypotheses, their fields), entering functions and independent records.
 **`reify L`** fills the data fields `e` of a record goal from its paths `run … e ≡ t`, by reading `t` as the evaluator's clauses build it; `L` names the constructors for atoms.
 

@@ -37,7 +37,7 @@ antt report FILE                # the check as JSON, with each declaration's ste
 | tuples, `×`, `.0 .1`, `↔`, records | §4.4 |
 | `data`, clauses, `elim`, recursion | §4.5 |
 | `where`, `let`, `do`; sections; `use`, `from`, `mod`, `pub` | §4.6, §4.7, §4.8 |
-| `rw`, `simp`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `assumption`, `reify`, `first_of` | §4.9, §4.10, §6.3, `primer-tactics.md` |
+| `rw`, `simp`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `ext`, `assumption`, `reify`, `first_of` | §4.9, §4.10, §6.3, `primer-tactics.md` |
 | "does not unfold here": `unfolding`, `abbrev`, `unfoldable` | §4.11 |
 | the fine print of §4 | `primer-language.md`; the whole language: `surface-syntax.md` |
 | paths, `IsProp`, `IsSet`, truncations | §5 |
@@ -63,7 +63,8 @@ What you may look for, coming from Lean, Agda or Rocq, and what AnTT has:
   A check refuses it until its whole name is in the list `"axioms"` of `antt-project.json`, or behind `--allow-axioms`; the verdict is then `accepted:with-axioms`.
   What a few declarations assume is better a section's parameter (§4.7); excluded middle and choice are axioms of `Prim.Axiom` (§4.8).
   A signature with no definition is refused.
-- `by`, `by simp`, a proof script: there is none; `rw`, `simp`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `assumption`, `reify`, `first_of` name calls, which are terms (§4.9).
+- `by`, `by simp`, a proof script: there is none; `rw`, `simp`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `ext`, `assumption`, `reify` and `first_of`
+  name calls, which are terms (§4.9).
 - `linarith`, `ring`, `decide`: there are no such tactics. `omega` is there for the native numbers, and multiplies products out (§6.3); `grind` joins it to equations and cases.
 - Type classes (typeclass), instance search: a record, an argument `⦃m : Monoid A⦄` and definitions marked `instance` (§4.3). Coercions: none.
 - `Prop`, `Set`: a universe is `Type 0` or `Type ℓ`, and a proposition is a type (§4.2, §5).
@@ -847,7 +848,7 @@ t3 : (P : ℕ → Type 0) (n : ℕ) → P (zero + n) → P n
 t3 P n h = rw zero-add at h
 ```
 
-### 4.10 `simp`, `ruleset`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `assumption`, `reify`, `first_of`
+### 4.10 `simp`, `ruleset`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `ext`, `assumption`, `reify`, `first_of`
 
 - `simp L t` rewrites the goal by all the equations of the list `L`, again and again until none fits.
   `t` proves what is left.
@@ -876,8 +877,10 @@ t3 P n h = rw zero-add at h
   Try `grind` on a lemma before you write its proof by hand.
 - `grind_qf L` does so from facts alone, with no search: lemmas want their arguments. The probe `{! grind L !}` mostly prints such a call.
   `grind_qf` makes the case splits on `Bool`, enums and `Option` that the goal's code needs (§6.9).
-- `hlevel L` proves `IsProp T`, `IsSet T` or `Discrete T` from the parts of `T` (§5).
+- `hlevel L` proves `IsContr T`, `IsProp T`, `IsSet T`, higher n-types, `PathP`, `Id` or `Discrete T` from the parts of `T` and record fields in reach (§5).
   Among arguments a tactic's name takes nothing: `f hlevel x` gives `f` two arguments, and a call with a list is `f (hlevel L) x`.
+- `ext t` (or `ext`, `ext by L t`, `ext by L`) reduces a `Path` or `PathP` goal by function, record and tuple extensionality, dropping propositional fields via `hlevel` and applying lemmas in `L`.
+  `ext ?` shows what is left, and `ext` alone closes by reflexivity or `hlevel`.
 - `reify c` finds the expressions `e` of a record of paths `run env e ≡ t`, for proofs by reflection.
 - `assumption L` proves each part of the goal by a listed term, a hypothesis or a field of one.
 - `first_of (search L, grind L')` makes the calls in turn, until one finds a proof (`primer-tactics.md`).

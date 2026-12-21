@@ -92,7 +92,7 @@ pub(crate) const WAYS: &[(&[&str], &str)] = &[
     ),
     (
         &["only"],
-        "the word goes right after a tactic's name, `cc only (p, q)`, and as a function's argument the call stands in parentheses; `rw`, `rw⁻¹`, `simp`, `grw`, `reify` and `first_of` do not take it: leave it out there",
+        "the word goes right after a tactic's name, `cc only (p, q)`, and as a function's argument the call stands in parentheses; `rw`, `rw⁻¹`, `simp`, `grw`, `ext`, `reify` and `first_of` do not take it: leave it out there",
     ),
     (
         &["[x]"],

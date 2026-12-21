@@ -543,9 +543,9 @@ Refused: a list none of whose equations can be applied in the goal (the message 
     grows : i + i + 2 ≤ n + n                                   -- with h : i < n
     grows = omega
 
-**`grind L`** proves a goal by arithmetic, equations, cases and lemmas in one search, **`grind_qf L`** does so from facts alone, **`hlevel L`** proves `IsProp T`, `IsSet T` or `Discrete T` by the structure of `T`, **`assumption L`** proves a goal by its parts from what is at hand, and **`first_of (c₁, …, cₙ)`** makes the next call where one is refused. `primer-tactics.md` has all five.
+**`grind L`** proves a goal by arithmetic, equations, cases and lemmas in one search, **`grind_qf L`** does so from facts alone, **`hlevel L`** proves `IsContr T`, `IsProp T`, `IsSet T`, higher n-types or `Discrete T` by the structure of `T`, **`ext`** (`ext t`, `ext by L t`, `ext by L`) reduces a `Path` or `PathP` goal by cubical extensionality (dropping propositional fields via `hlevel`), **`assumption L`** proves a goal by its parts from what is at hand, and **`first_of (c₁, …, cₙ)`** makes the next call where one is refused. `primer-tactics.md` has all six.
 
-**`only`** before the list keeps the hypotheses out of a call: `grind_qf only (s.test, e)` reads its goal, what the goal binds, and its list, and `grind_qf only` has no list. It is a word at that place alone. `rw`, `simp`, `grw`, `reify` and `first_of` do not take it.
+**`only`** before the list keeps the hypotheses out of a call: `grind_qf only (s.test, e)` reads its goal, what the goal binds, and its list, and `grind_qf only` has no list. It is a word at that place alone. `rw`, `simp`, `grw`, `ext`, `reify` and `first_of` do not take it.
 
 **`reify L`** finds the expressions for a proof by reflection. That page has it too.
 

@@ -54,6 +54,7 @@ mod edits;
 mod elab;
 mod elim_as_written;
 mod entry;
+mod ext;
 mod extent;
 mod faults;
 mod filled;

@@ -12,6 +12,7 @@ pub(crate) mod rules;
 
 pub(crate) mod assumption;
 pub(crate) mod cc;
+pub(crate) mod ext;
 pub(crate) mod grind;
 pub(crate) mod grw;
 pub(crate) mod hlevel;
@@ -31,16 +32,17 @@ macro_rules! by_spelling {
         }
     )*};
 }
-by_spelling!(assumption(), cc(), grind(ground), grw(), hlevel());
+by_spelling!(assumption(), cc(), ext(), grind(ground), grw(), hlevel());
 by_spelling!(omega(), reify(), rw(back), search(), simp());
 
 pub use {grind::OPTIONS as OF_GRIND, search::OPTIONS as OF_SEARCH};
 
 /// The prelude's lemmas that tactics name by themselves, beside the theorems of arithmetic.
 pub fn lemmas_named() -> impl Iterator<Item = String> {
-    let levels = hlevel::LEVELS.map(|it| format!("Prim.Derive.{it}"));
+    let levels = hlevel::lemmas().map(|it| format!("Prim.Derive.{it}"));
+    let ext = ext::LEMMAS.map(|it| format!("Prim.Derive.{it}"));
     levels
-        .into_iter()
+        .chain(ext)
         .chain(grind::FOR_PROPOSITIONS.map(String::from))
 }
 
