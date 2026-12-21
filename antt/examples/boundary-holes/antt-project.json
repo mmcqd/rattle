@@ -1,0 +1,6 @@
+{
+  "name": "boundary_demo",
+  "mounts": {
+    "std": "../../lib"
+  }
+}

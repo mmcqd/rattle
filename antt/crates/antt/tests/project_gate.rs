@@ -63,6 +63,11 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
         "src/Holes.antt is unfinished on purpose; the other files are held to be admitted in full",
     ),
     (
+        "examples/boundary-holes",
+        "project_gate.rs, the_boundary_demo_shows_the_expected_faces",
+        "the holes in the demo are its subject",
+    ),
+    (
         "tools/second-reading/controls",
         "tools/second-reading/run.py, a step of the whole gate",
         "one declaration has a hole on purpose; the others are held to be admitted",
@@ -281,5 +286,109 @@ fn every_project_is_held_to_something() {
         "PROJECT-GATE: {} failure(s):\n{}",
         failures.len(),
         failures.join("\n")
+    );
+}
+
+/// Check the carried and harvested faces in the standalone boundary-holes demo.
+#[test]
+fn the_boundary_demo_shows_the_expected_faces() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_antt"))
+        .args(["report", "--no-cache", "--allow-holes"])
+        .arg(root.join("examples/boundary-holes/src/BoundaryDemo.antt"))
+        .output()
+        .expect("run antt report");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON report");
+    let mut goals = std::collections::BTreeMap::new();
+    for d in report["declarations"].as_array().unwrap() {
+        let name = d["name"].as_str().unwrap();
+        for (i, goal) in d["goals"].as_array().unwrap().iter().enumerate() {
+            let faces = goal["boundary"].as_array().unwrap();
+            assert!(!faces.is_empty(), "{name} hole {i} lost its boundary");
+            goals.insert((name, i), faces);
+        }
+    }
+    assert_eq!(goals.len(), 17);
+    for (name, i, face, term) in [
+        ("t2c", 0, "j = 0", "loop i"),
+        ("t2c", 1, "i = 0", "loop j"),
+        ("singl_contr", 0, "i = 0", "x"),
+        ("singl_contr", 1, "i = 1", "p j"),
+        ("monoid_over", 0, "i = 0", "A.1.ε"),
+        ("glue_op_vin", 0, "i = 0", "e.0 (f a b)"),
+        ("glue_op_vin", 0, "i = 1", "g a b"),
+        ("glue_op_hcom", 0, "j = 0", "e.0 (f a b)"),
+        ("decode_sq_step", 1, "i = k", "loop i"),
+        ("decode_loop", 0, "k = 1", "int_loop y j"),
+        ("j_refl", 0, "i = 0", "d"),
+        ("pos_path", 0, "i = 0", "m"),
+        ("line_with_ends", 0, "i = 0", "x"),
+        ("line_with_ends", 0, "i = 1", "y"),
+    ] {
+        let faces = goals[&(name, i)];
+        assert!(
+            faces
+                .iter()
+                .any(|f| f["face"] == face && f["term"]["glued"] == term),
+            "{name} hole {i} expected {face} ↦ {term}, got {faces:?}"
+        );
+    }
+}
+
+/// Carried `ConArg` peels native `ℕ` literals (`Val::nat`) under the `nat` extension.
+#[test]
+fn native_nat_literal_constructor_carries_boundary() {
+    let text = r#"
+from Prim.Native.Nat use ℕ, suc, zero
+
+abbrev Path : (A : Type 0) → A → A → Type 0
+Path A a b = (i : 𝕀) → A [ i = 0 ↦ a | i = 1 ↦ b ]
+
+nat_lit_suc : Path ℕ (suc zero) (suc (suc zero))
+nat_lit_suc = λ i. suc {!  !}
+"#;
+    let goals = antt_terms::with_large_stack(move |stack| {
+        let offered = antt_terms::native::NativeRegistry::new(antt_native::ALL);
+        let options = CheckOptions {
+            natives: offered.select("nat").expect("nat"),
+            ..CheckOptions::on(stack)
+        };
+        let checked = antt_elab::session::check_file_with(text, options);
+        let decl = checked
+            .decls
+            .iter()
+            .find(|d| d.name == "nat_lit_suc")
+            .expect("nat_lit_suc");
+        assert!(decl.errors.is_empty(), "{:?}", decl.errors);
+        decl.goals.clone()
+    });
+    assert_eq!(goals.len(), 1);
+    let faces: Vec<(String, String)> = goals[0]
+        .boundary
+        .iter()
+        .map(|f| {
+            (
+                f.face.clone(),
+                f.term.as_ref().map(|t| t.glued.clone()).unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert!(
+        faces
+            .iter()
+            .any(|(f, rhs)| f == "i = 0" && (rhs == "zero" || rhs == "0")),
+        "expected i = 0 ↦ zero/0, got {faces:?}"
+    );
+    assert!(
+        faces
+            .iter()
+            .any(|(f, rhs)| f == "i = 1" && (rhs == "suc zero" || rhs == "1")),
+        "expected i = 1 ↦ suc zero/1, got {faces:?}"
     );
 }
