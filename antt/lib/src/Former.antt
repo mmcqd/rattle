@@ -24,7 +24,6 @@
 --   map-build, map-id, map-map, build-one     map is a functor that commutes with build; build is one to one under a code
 --   positions, with_proofs, lift     a value over its own positions; a value whose children carry proofs
 --   emptied                      Shape ≃ Of Unit     shape-emptied, emptied-shape
-from std.HLevel use is_prop→PathP
 from std.List use List, [], map as list_map, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -425,8 +424,7 @@ pub along {ℓ} : (A B : Type ℓ) (C : A → Type ℓ)
     → ((a : A) → IsProp (C a))
     → (u w : ((a : A) × C a) × B) → ◌≡◌ {A = A × B} (u.0.0, u.1) (w.0.0, w.1)
     → u ≡ w
-along A B C prop u w e =
-    λ i. (((e i).0, is_prop→PathP (λ j. C (e j).0) (λ j. prop (e j).0) u.0.1 w.0.1 i), (e i).1)
+along A B C prop u w e = ext (λ i. (e i).0, λ i. (e i).1)
 
 -- The values of f of which a proposition holds that goes by the shape alone: P at a value is Q at its shape.
 mod _ {ℓ} (f : Former) (P : (X : Type ℓ) → f.Of X → Type ℓ) (Q : f.Shape → Type ℓ)
@@ -456,10 +454,7 @@ mod _ {ℓ} (f : Former) (P : (X : Type ℓ) → f.Of X → Type ℓ) (Q : f.Sha
     get = such_get;
     map = λ X Y h x. (f.map X Y h x.0, such_mapped X Y h x.0 x.1);
     get-put = λ X x n t. along (f.Of X) (Row X n) (P X) (P_prop X) _ _ (f.get-put X x.0 n t);
-    put-get = λ X a n v i. (((f.put-get X a.0 n v i).0,
-          is_prop→PathP (λ j. Q (f.put-get X a.0 n v j).0) (λ j. Q_prop (f.put-get X a.0 n v j).0)
-            (to X (f.get X a.0 n v).0 (such_got X a.0 n v a.1)) a.1 i),
-        (f.put-get X a.0 n v i).1);
+    put-get = λ X a n v. ext (λ i. (f.put-get X a.0 n v i).0, λ i. (f.put-get X a.0 n v i).1);
     get-map =
         λ X Y h a n v. along (f.Of Y) (Row Y n) (P Y) (P_prop Y) _ _ (f.get-map X Y h a.0 n v);
   }

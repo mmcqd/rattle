@@ -754,6 +754,11 @@ impl<'a, 'h> Tc<'a, 'h> {
         }
     }
 
+    /// Whether an open hypothesis around the call prevents reading `Tc::reach`.
+    pub fn bars_the_hypotheses(&self) -> bool {
+        self.around.bars_the_hypotheses()
+    }
+
     /// Ends the task if it is to be made again with more types.
     fn ends_for_a_type(&self) {
         if self.around.begins_anew(self.m.meter.steps()) {

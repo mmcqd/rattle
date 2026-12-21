@@ -194,6 +194,7 @@ mod tests {
             ("assumption", Task, OfTheRest, "che", lists),
             ("cap", Cap, OfTheRest, "n", "S!"),
             ("cc", Task, Applied, "mhp", lists),
+            ("ext", Task, OfTheRest, "acp", "LR L R -"),
             ("first_of", FirstOf, OfTheRest, "", "L"),
             ("grind", Task, OfTheRest, "ch", lists),
             ("grind_qf", Task, OfTheRest, "h", lists),

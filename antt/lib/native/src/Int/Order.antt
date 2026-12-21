@@ -17,7 +17,7 @@ from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
 
 pub ≤_prop : {a b : ℤ} → IsProp (a ≤ b)
-≤_prop h k = λ i. record { out = Bridge.le_prop h.out k.out i }
+≤_prop h k = ext by Bridge.le_prop
 
 pub <_prop : {a b : ℤ} → IsProp (a < b)
 <_prop = ≤_prop

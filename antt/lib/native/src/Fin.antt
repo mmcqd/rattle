@@ -5,7 +5,6 @@
 from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
 from native.Bridge use no_suc-le-zero, unsuc
 from native.Nat use lt_of_not-le, not-le_of_lt, suc-ne-zero, suc_inj
-from std.HLevel use is_prop→PathP, ¬_prop
 from std.Logic use ◌≢◌
 from std.Path use ◌≡◌
 
@@ -28,10 +27,7 @@ abbrev pub succ : {n : ℕ} → Fin n → Fin (suc n)
 succ i = record { val = suc i.val; bound = λ h. i.bound (unsuc h) }
 
 pub val_path : {n : ℕ} {i j : Fin n} → i.val ≡ j.val → i ≡ j
-val_path {n} {i} {j} p = λ k. record {
-  val = p k;
-  bound = is_prop→PathP (λ l. ¬ (n ≤ p l)) (λ l. ¬_prop) i.bound j.bound k;
-}
+val_path p = ext p
 
 pub succ-ne-zero : {n : ℕ} (i : Fin n) → succ i ≢ zero n
 unfolding zero

@@ -6,7 +6,6 @@
 -- For any T with such data: (1) T is a set; (2) the hub and spoke cases of an eliminator into a family of sets or of propositions;
 -- (3) those of a recursor into a set.
 from std.Circle use S¹, base, loop
-from std.HLevel use is_prop→PathP, set→path_p_prop
 from std.Path use PathP, from_path_p, path_j, refl, sym, transport, transport_refl, ◌∙◌, ◌≡◌
 
 -- (1) A type with hub/spoke data is a set: every loop r at x is refl — the map S¹ → T sending loop to r has a hub, and the spokes to it, read along loop,
@@ -51,21 +50,19 @@ mod _ {ℓ} (T : Type ℓ) (hub : (S¹ → T) → T) (spoke : (s : S¹) (f : S¹
     set_spoke setP s f fᴰ = elim s as (λ s. PathP (λ i. P (spoke s f i)) (set_hub f fᴰ) (fᴰ s)) [
       | base ↦ λ i. coe 1 i (j. P (spoke base f j)) (fᴰ base)
       | loop k ↦
-          is_prop→PathP (λ k. PathP (λ i. P (spoke (loop k) f i)) (set_hub f fᴰ) (fᴰ (loop k)))
-            (λ k.
-              set→path_p_prop (λ i. P (spoke (loop k) f i)) (setP (f (loop k))) (set_hub f fᴰ)
-                (fᴰ (loop k)))
-            (λ i. coe 1 i (j. P (spoke base f j)) (fᴰ base))
-            (λ i. coe 1 i (j. P (spoke base f j)) (fᴰ base)) k
+          let end : PathP (λ i. P (spoke base f i)) (set_hub f fᴰ) (fᴰ base) =
+            λ i. coe 1 i (j. P (spoke base f j)) (fᴰ base) in
+          let sq : PathP (λ k. PathP (λ i. P (spoke (loop k) f i)) (set_hub f fᴰ) (fᴰ (loop k))) end end =
+            ext in
+          sq k
     ]
 
-    -- … and into a family of PROPOSITIONS (the same hub; the spoke by is_prop→PathP outright)
+    -- … and into a family of PROPOSITIONS (the same hub; the spoke by `ext` outright)
     unfoldable pub prop_spoke :
         ((t : T) → IsProp (P t))
         → (s : S¹) (f : S¹ → T) (fᴰ : (s : S¹) → P (f s))
         → PathP (λ i. P (spoke s f i)) (set_hub f fᴰ) (fᴰ s)
-    prop_spoke propP s f fᴰ =
-        is_prop→PathP (λ i. P (spoke s f i)) (λ i. propP (spoke s f i)) (set_hub f fᴰ) (fᴰ s)
+    prop_spoke propP s f fᴰ = ext
 
 -- (3) the RECURSOR into a set B (no use for the hub map or the spokes themselves): the hub goes to the image of base, the spoke to a path that is refl at base
 -- and, over loop, the square a set provides (the loop fᴰ ∘ loop is null in B)

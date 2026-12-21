@@ -69,7 +69,7 @@ pub enum Finding of a tactic {
     },
     /// `hlevel`: the goal is not determined yet. The elaborator's own refusal says which unknown is open.
     LevelIsNotDetermined = "hlevel-goal-is-not-determined" in RewriteUndetermined, NotDeterminedYet { refusal: HeldMessage },
-    /// `hlevel`: the goal is no `IsProp T`, `IsSet T`, `Discrete T` or path, and no entry of the list ends as it does.
+    /// `hlevel`: the goal is no `IsProp T`, `IsSet T`, `IsContr T`, higher `HLevel`, `Discrete T`, `Dec (a ≡ b)` or path, and no entry of the list ends as it does.
     GoalSaysNoLevel = "hlevel-goal-says-no-level" in TacticRefused, CallIllFormed { goal: ShownTerm },
     /// `hlevel`: no hypothesis, no entry of the list and no rule proves a part of the goal.
     NoEvidence = "hlevel-no-evidence" in NoProofFound, NothingFound {
@@ -612,7 +612,7 @@ impl Worded for Finding {
                     .words(". `hlevel` needs the goal fully determined");
             }
             Finding::GoalSaysNoLevel { goal } => {
-                to.words("`hlevel` proves `IsProp T`, `IsSet T`, `Discrete T`, `Dec (a ≡ b)`, a path, or a statement in which an entry of its list ends. The goal is `")
+                to.words("`hlevel` proves `IsProp T`, `IsSet T`, `IsContr T`, higher `HLevel`, `Discrete T`, `Dec (a ≡ b)`, a path, or a statement in which an entry of its list ends. The goal is `")
                     .term(goal)
                     .words("`");
             }

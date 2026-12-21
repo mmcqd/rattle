@@ -1,10 +1,11 @@
 -- Modified by Anthropic, 2026-12-15
 -- See NOTICE.md for its origin and license.
 
--- antt's DERIVATION library, the built-in module `Prim.Derive`: the lemmas that `hlevel` and the derived
+-- antt's DERIVATION library, the built-in module `Prim.Derive`: the lemmas that `hlevel`, `ext`, and the derived
 -- definitions name. It is elaborated right after the
 -- prelude in every session, and is not open: a file names it by its path. The path algebra and the
--- lemmas on levels are the library's definitions verbatim (lib/src/Path.antt, HLevel.antt).
+-- base lemmas on levels mirror the library's definitions (lib/src/Path.antt, HLevel.antt),
+-- followed by the parametric `HLevel` hierarchy used by `hlevel` at arbitrary concrete levels.
 
 abbrev pub PathP {ℓ} : (A : 𝕀 → Type ℓ) → A 0 → A 1 → Type ℓ
 PathP A a b = (i : 𝕀) → A i [ i = 0 ↦ a | i = 1 ↦ b ]
@@ -191,3 +192,160 @@ retract_discrete {A = A} {B = B} to from h d a b =
 
 abbrev pub ×_discrete {ℓ ℓ'} : {A : Type ℓ} {B : Type ℓ'} → Discrete A → Discrete B → Discrete (A × B)
 ×_discrete {A = A} {B = B} a b u = decides_pair A B a u.0 u.1 (b u.1)
+
+-- general h-level and extensionality building blocks
+abbrev pub comp {ℓ} : {A : Type ℓ} {x y z : A} → Path A x y → Path A y z → Path A x z
+comp {x = x} p q = λ i. hcom 0 1 (p i) [ i = 0 ↦ _. x | i = 1 ↦ j. q j ]
+
+abbrev pub conn_and {ℓ} : {A : Type ℓ} {x y : A} (p : Path A x y) (i j : 𝕀) → A [ i = 0 ↦ x | j = 0 ↦ x | i = 1 ↦ p j | j = 1 ↦ p i ]
+conn_and {x = x} p = λ i j.
+    hcom 0 1 x [ i = 0 ↦ _. x | j = 0 ↦ _. x | i = 1 ↦ k. conn p k j | j = 1 ↦ k. conn p k i ]
+
+abbrev pub from_path_p {ℓ} : (A : 𝕀 → Type ℓ) {a : A 0} {b : A 1} → PathP A a b → Path (A 1) (coe 0 1 (k. A k) a) b
+from_path_p A p = λ i. coe i 1 (k. A k) (p i)
+
+abbrev pub to_path_p {ℓ} : (A : 𝕀 → Type ℓ) {a : A 0} {b : A 1} → Path (A 1) (coe 0 1 (k. A k) a) b → PathP A a b
+to_path_p A {a = a} q = λ i. hcom 0 1 (coe 0 i (k. A k) a) [ i = 0 ↦ _. a | i = 1 ↦ j. q j ]
+
+abbrev pub to_path_p_from_path_p {ℓ} : (A : 𝕀 → Type ℓ) {a : A 0} {b : A 1} (p : PathP A a b) → Path (PathP A a b) (to_path_p A (from_path_p A p)) p
+to_path_p_from_path_p A {a = a} p =
+    λ t i. hcom t 1 (conn_and (λ m. coe m i (k. A k) (p m)) t i) [ i = 0 ↦ _. a | i = 1 ↦ j. from_path_p A p j ]
+
+abbrev pub prop→path_p {ℓ} : (A : 𝕀 → Type ℓ) → IsProp (A 1) → (a : A 0) (b : A 1) → PathP A a b
+prop→path_p A h a b = to_path_p A (h (coe 0 1 (k. A k) a) b)
+
+abbrev pub Unit_contr {ℓ} : IsContr (Unit {ℓ})
+Unit_contr = (tt, λ _. refl)
+
+abbrev pub contr→prop {ℓ} : {A : Type ℓ} → IsContr A → IsProp A
+contr→prop c = λ x y. comp (c.1 x) (sym (c.1 y))
+
+abbrev pub Π_contr {ℓ ℓ'} : {A : Type ℓ} {B : A → Type ℓ'} → ((x : A) → IsContr (B x)) → IsContr ((x : A) → B x)
+Π_contr c = (λ x. (c x).0, λ f i x. (c x).1 (f x) i)
+
+abbrev pub Σ_contr {ℓ ℓ'} : {A : Type ℓ} {B : A → Type ℓ'} → IsContr A → ((x : A) → IsContr (B x)) → IsContr ((x : A) × B x)
+Σ_contr {B = B} cA cB = ((cA.0, (cB cA.0).0), λ u. Σ_path (cA.1 u.0) (prop→path_p (λ i. B (cA.1 u.0 i)) (contr→prop (cB cA.0)) u.1 (cB cA.0).0))
+
+abbrev pub retract_contr {ℓ ℓ'} : {A : Type ℓ} {B : Type ℓ'} (to : A → B) (from : B → A) → ((a : A) → Path A (from (to a)) a) → IsContr B → IsContr A
+retract_contr to from h c = (from c.0, λ x. comp (sym (h x)) (ap from (c.1 (to x))))
+
+abbrev pub prop→path_contr {ℓ} : {A : Type ℓ} → IsProp A → (x y : A) → IsContr (Path A x y)
+prop→path_contr h x y = (h x y, λ p. prop→set h x y p (h x y))
+
+abbrev pub IsContr_prop {ℓ} : {A : Type ℓ} → IsProp (IsContr A)
+IsContr_prop {A = A} (c₀, h₀) (c₁, h₁) =
+    let p : IsProp A = contr→prop (c₀, h₀) in
+    λ j. (h₁ c₀ j, λ y i. hcom 0 1 c₀ [
+      | i = 0 ↦ k. p c₀ y k
+      | i = 1 ↦ k. p c₀ (h₁ c₀ j) k
+      | j = 0 ↦ k. p c₀ (h₀ y i) k
+      | j = 1 ↦ k. p c₀ (h₁ y i) k
+    ])
+
+abbrev pub IsProp_prop {ℓ} : {A : Type ℓ} → IsProp (IsProp A)
+IsProp_prop p q = λ i x y. prop→set p x y (p x y) (q x y) i
+
+abbrev pub conj {ℓ} : {A : Type ℓ} {f : A → A} (h : (x : A) → Path A (f x) x) {x y : A} → Path A (f x) (f y) → Path A x y
+conj h {x = x} {y = y} q = λ i. hcom 0 1 (q i) [ i = 0 ↦ k. h x k | i = 1 ↦ k. h y k ]
+
+abbrev pub conj_ap {ℓ} : {A : Type ℓ} {f : A → A} (h : (x : A) → Path A (f x) x) {x y : A} (p : Path A x y) → Path (Path A x y) (conj h (ap f p)) p
+conj_ap h {x = x} {y = y} p = λ t i. hcom t 1 (h (p i) t) [ i = 0 ↦ k. h x k | i = 1 ↦ k. h y k ]
+
+abbrev pub retract_from_path {ℓ ℓ'} : {A : Type ℓ} {B : Type ℓ'} (to : A → B) (from : B → A) → ((a : A) → Path A (from (to a)) a) → {x y : A} → Path B (to x) (to y) → Path A x y
+retract_from_path to from h q = conj h (ap from q)
+
+abbrev pub Σ_path_to {ℓ ℓ'} : {A : Type ℓ} {B : A → Type ℓ'} {u v : (x : A) × B x} → Path ((x : A) × B x) u v → (p : Path A u.0 v.0) × PathP (λ i. B (p i)) u.1 v.1
+Σ_path_to r = (fst_path r, snd_path r)
+
+abbrev pub Σ_path_from {ℓ ℓ'} : {A : Type ℓ} {B : A → Type ℓ'} {u v : (x : A) × B x} → (p : Path A u.0 v.0) × PathP (λ i. B (p i)) u.1 v.1 → Path ((x : A) × B x) u v
+Σ_path_from pq = Σ_path pq.0 pq.1
+
+abbrev pub other_way_inv {ℓ} : {A B : Type ℓ} (z : Or A B) → Path (Or A B) (other_way (other_way z)) z
+other_way_inv = elim [ left _ ↦ refl | right _ ↦ refl ]
+
+abbrev pub back_left {ℓ} : {A B : Type ℓ} (a : A) (z : Or A B) (p : Path (Or A B) (left a) z) → Path (Path (Or A B) (left a) z) (back a z (subst (Left a) p refl)) p
+back_left {A = A} {B = B} a z p = path_j (λ z p. Path (Path (Or A B) (left a) z) (back a z (subst (Left a) p refl)) p) (λ t i. left (coe t 1 (_. Path A a a) refl i)) p
+
+abbrev pub or_to_left {ℓ} : {A B : Type ℓ} (a : A) (z : Or A B) → Path (Or A B) (left a) z → Left a z
+or_to_left a z p = subst (Left a) p refl
+
+abbrev pub or_to_right {ℓ} : {A B : Type ℓ} (b : B) (z : Or A B) → Path (Or A B) (right b) z → Left b (other_way z)
+or_to_right b z p = subst (Left b) (ap other_way p) refl
+
+abbrev pub or_from_right {ℓ} : {A B : Type ℓ} (b : B) (z : Or A B) → Left b (other_way z) → Path (Or A B) (right b) z
+or_from_right b z l = conj other_way_inv (ap other_way (back b (other_way z) l))
+
+abbrev pub back_right {ℓ} : {A B : Type ℓ} (b : B) (z : Or A B) (p : Path (Or A B) (right b) z) → Path (Path (Or A B) (right b) z) (or_from_right b z (or_to_right b z p)) p
+back_right {A = A} {B = B} b z p = comp (ap (λ q. conj other_way_inv (ap other_way q)) (back_left b (other_way z) (ap other_way p))) (conj_ap other_way_inv p)
+
+abbrev pub fun_ext_dep {ℓ ℓ'} : {A : 𝕀 → Type ℓ} {B : (i : 𝕀) → A i → Type ℓ'} {f : (x : A 0) → B 0 x} {g : (x : A 1) → B 1 x} → ((x₀ : A 0) (x₁ : A 1) (p : PathP A x₀ x₁) → PathP (λ i. B i (p i)) (f x₀) (g x₁)) → PathP (λ i. (x : A i) → B i x) f g
+fun_ext_dep {A = A} h = λ i x. h (coe i 0 (k. A k) x) (coe i 1 (k. A k) x) (λ j. coe i j (k. A k) x) i
+
+abbrev pub id_to_path {ℓ} : {A : Type ℓ} {a b : A} → Id A a b → Path A a b
+id_to_path {A = A} {a = a} {b = b} q = J A a (λ b _. Path A a b) refl b q
+
+abbrev pub path_to_id {ℓ} : {A : Type ℓ} {a b : A} → Path A a b → Id A a b
+path_to_id {A = A} {a = a} p = coe 0 1 (i. Id A a (p i)) Prim.refl
+
+abbrev pub id_path_id {ℓ} : {A : Type ℓ} {a b : A} (q : Id A a b) → Path (Id A a b) (path_to_id (id_to_path q)) q
+id_path_id {A = A} {a = a} {b = b} q = J A a (λ b q. Path (Id A a b) (path_to_id (id_to_path q)) q) (λ j. coe j 1 (i. Id A a a) Prim.refl) b q
+
+-- parametric h-level hierarchy (`HLevel n A`, unfolding definitionally on concrete numerals)
+pub data HNat : Type 0 where
+  hz : HNat
+  hs : HNat → HNat
+
+abbrev pub HLevel {ℓ} : HNat → Type ℓ → Type ℓ
+HLevel hz A = IsContr A
+HLevel (hs hz) A = IsProp A
+HLevel (hs (hs n)) A = (x y : A) → HLevel (hs n) (Path A x y)
+
+abbrev pub hlevel_suc {ℓ} : (n : HNat) {A : Type ℓ} → HLevel n A → HLevel (hs n) A
+hlevel_suc hz = contr→prop
+hlevel_suc (hs hz) = prop→set
+hlevel_suc (hs (hs n)) = λ h x y. hlevel_suc (hs n) (h x y)
+
+abbrev pub prop→hlevel_suc {ℓ} : (n : HNat) {A : Type ℓ} → IsProp A → HLevel (hs n) A
+prop→hlevel_suc hz h = h
+prop→hlevel_suc (hs n) h = hlevel_suc (hs n) (prop→hlevel_suc n h)
+
+abbrev pub path_hlevel' {ℓ} : (n : HNat) {A : Type ℓ} → HLevel (hs n) A → (x y : A) → HLevel n (Path A x y)
+path_hlevel' hz h = prop→path_contr h
+path_hlevel' (hs n) h = h
+
+abbrev pub retract_hlevel {ℓ ℓ'} : (n : HNat) {A : Type ℓ} {B : Type ℓ'} (to : A → B) (from : B → A) → ((a : A) → Path A (from (to a)) a) → HLevel n B → HLevel n A
+retract_hlevel hz to from h c = retract_contr to from h c
+retract_hlevel (hs hz) to from h p = retract_prop to from h p
+retract_hlevel (hs (hs n)) {A = A} {B = B} to from h hB = λ x y.
+    retract_hlevel (hs n) {A = Path A x y} {B = Path B (to x) (to y)} (ap to) (retract_from_path to from h) (conj_ap h) (hB (to x) (to y))
+
+abbrev pub PathP_retract {ℓ} : (n : HNat) (C : 𝕀 → Type ℓ) {c₀ : C 0} {c₁ : C 1} → HLevel n (Path (C 1) (coe 0 1 (k. C k) c₀) c₁) → HLevel n (PathP C c₀ c₁)
+PathP_retract n C {c₀ = c₀} {c₁ = c₁} =
+    retract_hlevel n {A = PathP C c₀ c₁} {B = Path (C 1) (coe 0 1 (k. C k) c₀) c₁} (from_path_p C) (to_path_p C) (to_path_p_from_path_p C)
+
+abbrev pub Id_retract {ℓ} : (n : HNat) {A : Type ℓ} {a b : A} → HLevel n (Path A a b) → HLevel n (Id A a b)
+Id_retract n {A = A} {a = a} {b = b} =
+    retract_hlevel n {A = Id A a b} {B = Path A a b} id_to_path path_to_id id_path_id
+
+abbrev pub Π_hlevel {ℓ ℓ'} : (n : HNat) {A : Type ℓ} {B : A → Type ℓ'} → ((x : A) → HLevel n (B x)) → HLevel n ((x : A) → B x)
+Π_hlevel hz h = Π_contr h
+Π_hlevel (hs hz) h = Π_prop h
+Π_hlevel (hs (hs n)) {A = A} {B = B} h = λ f g.
+    retract_hlevel (hs n) {A = Path ((x : A) → B x) f g} {B = (x : A) → Path (B x) (f x) (g x)} (λ p x i. p i x) (λ q i x. q x i) (λ _. refl)
+      (Π_hlevel (hs n) λ x. h x (f x) (g x))
+
+abbrev pub Σ_hlevel {ℓ ℓ'} : (n : HNat) {A : Type ℓ} {B : A → Type ℓ'} → HLevel n A → ((x : A) → HLevel n (B x)) → HLevel n ((x : A) × B x)
+Σ_hlevel hz hA hB = Σ_contr hA hB
+Σ_hlevel (hs hz) hA hB = Σ_prop hA hB
+Σ_hlevel (hs (hs n)) {A = A} {B = B} hA hB = λ u v.
+    retract_hlevel (hs n) {A = Path ((x : A) × B x) u v} {B = (p : Path A u.0 v.0) × PathP (λ i. B (p i)) u.1 v.1}
+      Σ_path_to Σ_path_from (λ _. refl)
+      (Σ_hlevel (hs n) (hA u.0 v.0) λ p. PathP_retract (hs n) (λ i. B (p i)) (path_hlevel' (hs n) (hB v.0) (coe 0 1 (k. B (p k)) u.1) v.1))
+
+abbrev pub Or_hlevel {ℓ} : (n : HNat) {A B : Type ℓ} → HLevel (hs (hs n)) A → HLevel (hs (hs n)) B → HLevel (hs (hs n)) (Or A B)
+Or_hlevel n {A = A} {B = B} hA hB = elim [
+  | left a ↦ λ v. retract_hlevel (hs n) (or_to_left a v) (back a v) (back_left a v)
+      (elim v as (λ w. HLevel (hs n) (Left a w)) [ left x ↦ hA a x | right _ ↦ prop→hlevel_suc n (Π_prop λ _. ⊥_prop) ])
+  | right b ↦ λ v. retract_hlevel (hs n) (or_to_right b v) (or_from_right b v) (back_right b v)
+      (elim (other_way v) as (λ w. HLevel (hs n) (Left b w)) [ left y ↦ hB b y | right _ ↦ prop→hlevel_suc n (Π_prop λ _. ⊥_prop) ])
+]

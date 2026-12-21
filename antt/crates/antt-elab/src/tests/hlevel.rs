@@ -1063,12 +1063,12 @@ fn a_shared_part_is_proved_once() {
 /// Where what is left speaks of a type that is stuck on a definition, the refusal asks for that definition, and antt tries the line. Not for one that stands in a data type's argument.
 #[test]
 fn a_type_that_does_not_unfold_is_asked_for() {
-    let before = "F : ℕ → Type 0\nF n = Unit {0}\n\ng : ℕ → ℕ\ng n = n\n";
+    let before = "F : ℕ → Type 0\nF n = Unit {0}\n\ng : ℕ → ℕ\ng n = n\n\ndata Ix : ℕ → Type 0 where\n  ix : Ix zero\n";
     for (goal, asks) in [
         ("IsProp (F zero)", true),
         ("IsSet (F zero × Unit {0})", true),
         ("(n : ℕ) → IsProp ((k : ℕ) → F k)", true),
-        ("IsProp (Id ℕ (g zero) zero)", false),
+        ("IsProp (Ix (g zero))", false),
         ("(T : ℕ → Type 0) → IsProp (T (g zero))", false),
     ] {
         let src = format!("{PRE}\n{before}\nit : {goal}\nit = hlevel\n");
@@ -1190,4 +1190,314 @@ fn the_prelude_has_each_lemma_that_a_tactic_names() {
 #[test]
 fn the_words_know_a_calls_ceiling() {
     assert_eq!(crate::elab::TACTIC_STEPS, antt_tactics::CEILING);
+}
+
+#[test]
+fn generalized_hlevels_contr_pathp_and_higher_ntypes() {
+    let extra = "\
+abbrev PathP {ℓ} : (A : 𝕀 → Type ℓ) → A 0 → A 1 → Type ℓ
+PathP A a b = (i : 𝕀) → A i [ i = 0 ↦ a | i = 1 ↦ b ]
+
+abbrev HLevel {ℓ} : ℕ → Type ℓ → Type ℓ
+HLevel zero A = IsContr A
+HLevel (suc zero) A = IsProp A
+HLevel (suc (suc n)) A = (x y : A) → HLevel (suc n) (Path A x y)
+
+record EmptyRec : Type 0 where
+
+record ContrRec (A B : Type 0) : Type 0 where
+  fst : A
+  snd : B
+
+record DepRec (A : Type 0) (B : A → Type 0) (C : Type 0) : Type 0 where
+  a : A
+  b : B a
+  c : C
+
+data Wrap (A : Type 0) : Type 0 where
+  wrap : A → Wrap A
+
+data Maybe (A : Type 0) : Type 0 where
+  nothing : Maybe A
+  just : A → Maybe A
+
+data Either (A B : Type 0) : Type 0 where
+  inl : A → Either A B
+  inr : B → Either A B
+
+axiom Box : Type 0 → Type 0
+axiom Box_contr : {A : Type 0} → IsContr A → IsContr (Box A)
+
+unfoldable IsHLevel {ℓ} : Prim.Derive.HNat → Type ℓ → Type ℓ
+IsHLevel n A = Prim.Derive.HLevel n A
+
+ih_pi {ℓ ℓ'} : (n : Prim.Derive.HNat) {A : Type ℓ} (B : A → Type ℓ') → ((x : A) → IsHLevel n (B x)) → IsHLevel n ((x : A) → B x)
+unfolding IsHLevel
+ih_pi n B = Prim.Derive.Π_hlevel n
+
+ih_sigma {ℓ ℓ'} : (n : Prim.Derive.HNat) {A : Type ℓ} (B : A → Type ℓ') → IsHLevel n A → ((x : A) → IsHLevel n (B x)) → IsHLevel n ((x : A) × B x)
+unfolding IsHLevel
+ih_sigma n B = Prim.Derive.Σ_hlevel n
+
+ih_retract {ℓ} : (n : Prim.Derive.HNat) {A B : Type ℓ} (to : A → B) (from : B → A) → ((a : A) → Path A (from (to a)) a) → IsHLevel n B → IsHLevel n A
+unfolding IsHLevel
+ih_retract n = Prim.Derive.retract_hlevel n
+
+ih_or {ℓ} : (n : Prim.Derive.HNat) {A B : Type ℓ} → IsHLevel (Prim.Derive.hs (Prim.Derive.hs n)) A → IsHLevel (Prim.Derive.hs (Prim.Derive.hs n)) B → IsHLevel (Prim.Derive.hs (Prim.Derive.hs n)) (Prim.Derive.Or A B)
+unfolding IsHLevel
+ih_or n = Prim.Derive.Or_hlevel n
+
+abbrev hplus : Prim.Derive.HNat → Prim.Derive.HNat → Prim.Derive.HNat
+hplus Prim.Derive.hz n = n
+hplus (Prim.Derive.hs k) n = Prim.Derive.hs (hplus k n)
+
+abbrev contr→hlevel {ℓ} : (n : Prim.Derive.HNat) {A : Type ℓ} → IsContr A → Prim.Derive.HLevel n A
+contr→hlevel Prim.Derive.hz c = c
+contr→hlevel (Prim.Derive.hs n) c = Prim.Derive.hlevel_suc n (contr→hlevel n c)
+
+abbrev hlevel_plus {ℓ} : (k n : Prim.Derive.HNat) {A : Type ℓ} → Prim.Derive.HLevel k A → Prim.Derive.HLevel (hplus k n) A
+hlevel_plus Prim.Derive.hz n c = contr→hlevel n c
+hlevel_plus (Prim.Derive.hs Prim.Derive.hz) n p = Prim.Derive.prop→hlevel_suc n p
+hlevel_plus (Prim.Derive.hs (Prim.Derive.hs k)) n h = λ x y. hlevel_plus (Prim.Derive.hs k) n (h x y)
+
+ih_set {ℓ} : (n : Prim.Derive.HNat) (A : Type ℓ) → IsSet A → IsHLevel (Prim.Derive.hs (Prim.Derive.hs n)) A
+unfolding IsHLevel
+ih_set n A = hlevel_plus (Prim.Derive.hs (Prim.Derive.hs Prim.Derive.hz)) n
+
+ih_unit {ℓ} : (n : Prim.Derive.HNat) → IsHLevel n (Unit {ℓ})
+unfolding IsHLevel
+ih_unit n = contr→hlevel n Prim.Derive.Unit_contr
+";
+    for (goal, proof) in [
+        // Level 0: IsContr
+        ("IsContr (Unit {0})", "= hlevel"),
+        ("IsContr EmptyRec", "= hlevel"),
+        ("(A : Type 0) → IsContr (A → Unit {0})", "A = hlevel"),
+        (
+            "(A : Type 0) (B : A → Type 0) → IsContr A → ((x : A) → IsContr (B x)) → IsContr ((x : A) × B x)",
+            "A B cA cB = hlevel",
+        ),
+        (
+            "(A B : Type 0) → IsContr A → IsContr B → IsContr (ContrRec A B)",
+            "A B cA cB = hlevel",
+        ),
+        ("IsContr (Wrap (Unit {0}))", "= hlevel"),
+        ("IsContr (Box (Unit {0}))", "= hlevel Box_contr"),
+        (
+            "(A : Type 0) → IsProp A → (x y : A) → IsContr (Path A x y)",
+            "A h x y = hlevel",
+        ),
+        (
+            "(A : Type 0) → IsContr A → IsContr (IsContr A)",
+            "A c = hlevel",
+        ),
+        // H-level predicates are always mere propositions
+        ("(A : Type 0) → IsProp (IsContr A)", "A = hlevel"),
+        ("(A : Type 0) → IsProp (IsProp A)", "A = hlevel"),
+        ("(A : Type 0) → IsProp (IsSet A)", "A = hlevel"),
+        (
+            "(A : Type 0) → IsProp (HLevel (suc (suc (suc zero))) A)",
+            "A = hlevel",
+        ),
+        (
+            "(A : Type 0) → IsProp (HLevel (suc (suc (suc (suc zero)))) A)",
+            "A = hlevel",
+        ),
+        // Upward closure from IsContr / IsProp / IsSet to arbitrary higher levels via parametric `HLevel`
+        ("(A : Type 0) → IsContr A → IsProp A", "A c = hlevel"),
+        ("(A : Type 0) → IsContr A → IsSet A", "A c = hlevel"),
+        (
+            "(A : Type 0) → IsContr A → HLevel (suc (suc (suc zero))) A",
+            "A c = hlevel",
+        ),
+        (
+            "(A : Type 0) → IsContr A → HLevel (suc (suc (suc (suc zero)))) A",
+            "A c = hlevel",
+        ),
+        (
+            "(A : Type 0) → IsProp A → HLevel (suc (suc (suc zero))) A",
+            "A p = hlevel",
+        ),
+        (
+            "(A : Type 0) → IsSet A → HLevel (suc (suc (suc zero))) A",
+            "A s = hlevel",
+        ),
+        (
+            "(A : Type 0) → IsSet A → HLevel (suc (suc (suc (suc zero)))) A",
+            "A s = hlevel",
+        ),
+        ("HLevel (suc (suc (suc zero))) ℕ", "= hlevel"),
+        ("HLevel (suc (suc (suc (suc zero)))) (List ℕ)", "= hlevel"),
+        ("HLevel (suc (suc (suc zero))) (Unit {0})", "= hlevel"),
+        ("HLevel (suc (suc (suc (suc zero)))) EmptyRec", "= hlevel"),
+        ("HLevel (suc (suc (suc zero))) ⊥", "= hlevel"),
+        (
+            "(A : Type 0) → HLevel (suc (suc (suc zero))) ∥ A ∥₁",
+            "A = hlevel",
+        ),
+        // PathP goals and h-levels of PathP
+        (
+            "(C : 𝕀 → Type 0) → IsProp (C 1) → (a : C 0) (b : C 1) → PathP C a b",
+            "C h a b = hlevel",
+        ),
+        (
+            "(C : 𝕀 → Type 0) → IsProp (C 1) → (a : C 0) (b : C 1) → IsContr (PathP C a b)",
+            "C h a b = hlevel",
+        ),
+        (
+            "(C : 𝕀 → Type 0) → IsSet (C 1) → (a : C 0) (b : C 1) → IsProp (PathP C a b)",
+            "C s a b = hlevel",
+        ),
+        (
+            "(C : 𝕀 → Type 0) → HLevel (suc (suc (suc zero))) (C 1) → (a : C 0) (b : C 1) → IsSet (PathP C a b)",
+            "C g a b = hlevel",
+        ),
+        (
+            "(C : 𝕀 → Type 0) → HLevel (suc (suc (suc (suc zero)))) (C 1) → (a : C 0) (b : C 1) → HLevel (suc (suc (suc zero))) (PathP C a b)",
+            "C g a b = hlevel",
+        ),
+        // Parametric higher h-levels (`HLevel k`) for Π, Σ, records, Or, and plain non-recursive data types
+        (
+            "(A : Type 0) (B : A → Type 0) → ((x : A) → HLevel (suc (suc (suc zero))) (B x)) → HLevel (suc (suc (suc zero))) ((x : A) → B x)",
+            "A B g = hlevel",
+        ),
+        (
+            "(A : Type 0) (B : A → Type 0) → ((x : A) → HLevel (suc (suc (suc (suc zero)))) (B x)) → HLevel (suc (suc (suc (suc zero)))) ((x : A) → B x)",
+            "A B g = hlevel",
+        ),
+        (
+            "(A : Type 0) (B : A → Type 0) → HLevel (suc (suc (suc zero))) A → ((x : A) → HLevel (suc (suc (suc zero))) (B x)) → HLevel (suc (suc (suc zero))) ((x : A) × B x)",
+            "A B gA gB = hlevel",
+        ),
+        (
+            "(A : Type 0) (B : A → Type 0) → HLevel (suc (suc (suc (suc zero)))) A → ((x : A) → HLevel (suc (suc (suc (suc zero)))) (B x)) → HLevel (suc (suc (suc (suc zero)))) ((x : A) × B x)",
+            "A B gA gB = hlevel",
+        ),
+        (
+            "(A : Type 0) (B : A → Type 0) (C : Type 0) → HLevel (suc (suc (suc zero))) A → ((x : A) → HLevel (suc (suc (suc zero))) (B x)) → HLevel (suc (suc (suc zero))) C → HLevel (suc (suc (suc zero))) (DepRec A B C)",
+            "A B C gA gB gC = hlevel",
+        ),
+        (
+            "(A : Type 0) (B : A → Type 0) (C : Type 0) → HLevel (suc (suc (suc (suc zero)))) A → ((x : A) → HLevel (suc (suc (suc (suc zero)))) (B x)) → HLevel (suc (suc (suc (suc zero)))) C → HLevel (suc (suc (suc (suc zero)))) (DepRec A B C)",
+            "A B C gA gB gC = hlevel",
+        ),
+        (
+            "(A B : Type 0) → HLevel (suc (suc (suc zero))) A → HLevel (suc (suc (suc zero))) B → HLevel (suc (suc (suc zero))) (Prim.Derive.Or A B)",
+            "A B gA gB = hlevel",
+        ),
+        (
+            "(G : Type 0) → HLevel (suc (suc (suc zero))) G → HLevel (suc (suc (suc zero))) (Maybe G)",
+            "G g = hlevel",
+        ),
+        (
+            "(G H : Type 0) → HLevel (suc (suc (suc zero))) G → HLevel (suc (suc (suc zero))) H → HLevel (suc (suc (suc zero))) (Either G H)",
+            "G H g h = hlevel",
+        ),
+        (
+            "(G : Type 0) → HLevel (suc (suc (suc (suc zero)))) G → HLevel (suc (suc (suc (suc zero)))) (Maybe G)",
+            "G g = hlevel",
+        ),
+        // Path-downward steps at higher levels
+        (
+            "(G : Type 0) → HLevel (suc (suc (suc zero))) G → (x y : G) → IsSet (Path G x y)",
+            "G g x y = hlevel",
+        ),
+        (
+            "(G : Type 0) → HLevel (suc (suc (suc zero))) G → (x y : G) (p q : Path G x y) → IsProp (Path (Path G x y) p q)",
+            "G g x y p q = hlevel",
+        ),
+        (
+            "(H : Type 0) → HLevel (suc (suc (suc (suc zero)))) H → (x y : H) → HLevel (suc (suc (suc zero))) (Path H x y)",
+            "H g x y = hlevel",
+        ),
+        // Record-field level synthesis (0-arg and function-typed fields, bound and under Π)
+        (
+            "(R : Type 0) (r : record { is_set : IsSet R }) → IsSet R",
+            "R r = hlevel",
+        ),
+        (
+            "(R : Type 0) → record { is_set : IsSet R } → IsSet R",
+            "R = hlevel",
+        ),
+        (
+            "(R : Type 0) (r : record { is_set : IsSet R; op : R → R }) (x y : R) → IsProp (Path R x y)",
+            "R r x y = hlevel",
+        ),
+        (
+            "(C : record { Ob : Type 0; Hom : Ob → Ob → Type 0; hom_set : (x y : Ob) → IsSet (Hom x y) }) (x y : C.Ob) → IsSet (C.Hom x y)",
+            "C x y = hlevel",
+        ),
+        // Record-field level synthesis under Π (e.g. `f : A → HProp`, `r.low : A → HProp`)
+        (
+            "(A : Type 0) (f : A → record { ty : Type 0; prop : IsProp ty }) (a : A) → IsProp (f a).ty",
+            "A f a = hlevel",
+        ),
+        (
+            "(A : Type 0) → (f : A → record { ty : Type 0; prop : IsProp ty }) → (a : A) → IsProp (f a).ty",
+            "A = hlevel",
+        ),
+        (
+            "(A : Type 0) (r : record { low : A → record { ty : Type 0; prop : IsProp ty } }) (a : A) → IsProp (r.low a).ty",
+            "A r a = hlevel",
+        ),
+        // `Id` h-level closure at k = 0, 1, 2, 3
+        (
+            "(A : Type 0) → IsProp A → (x y : A) → IsContr (Id A x y)",
+            "A h x y = hlevel",
+        ),
+        (
+            "(A : Type 0) → IsSet A → (x y : A) → IsProp (Id A x y)",
+            "A h x y = hlevel",
+        ),
+        ("(m n : ℕ) → IsProp (Id ℕ m n)", "m n = hlevel"),
+        (
+            "(G : Type 0) → HLevel (suc (suc (suc zero))) G → (x y : G) → IsSet (Id G x y)",
+            "G g x y = hlevel",
+        ),
+        (
+            "(H : Type 0) → HLevel (suc (suc (suc (suc zero)))) H → (x y : H) → HLevel (suc (suc (suc zero))) (Id H x y)",
+            "H g x y = hlevel",
+        ),
+        // Symbolic `IsOfHLevel (k + n)` (works for arbitrary symbolic `n : HNat`)
+        (
+            "(n : Prim.Derive.HNat) (A : Type 0) → IsHLevel (hplus (Prim.Derive.hs (Prim.Derive.hs Prim.Derive.hz)) n) A → IsHLevel (hplus (Prim.Derive.hs (Prim.Derive.hs Prim.Derive.hz)) n) (List ℕ × (ℕ → Maybe A))",
+            "n A h = hlevel (ih_pi, ih_sigma, ih_retract, ih_or, ih_set, ih_unit)",
+        ),
+        (
+            "(n : Prim.Derive.HNat) (A : Type 0) → IsHLevel (hplus (Prim.Derive.hs (Prim.Derive.hs Prim.Derive.hz)) n) A → IsHLevel (hplus (Prim.Derive.hs (Prim.Derive.hs Prim.Derive.hz)) n) (DepRec (List ℕ) (λ _. ℕ → Maybe A) ℕ)",
+            "n A h = hlevel (ih_pi, ih_sigma, ih_retract, ih_or, ih_set, ih_unit)",
+        ),
+    ] {
+        let (status, said, _) = told_after(extra, goal, proof);
+        assert_eq!(status, Status::Admitted, "{goal}: {said}");
+    }
+
+    // Negative tests: must terminate and reject when evidence is absent
+    for (goal, proof) in [
+        ("IsContr ℕ", "= hlevel"),
+        ("(A : Type 0) → IsContr A", "A = hlevel"),
+        (
+            "(A : Type 0) → HLevel (suc (suc (suc zero))) A",
+            "A = hlevel",
+        ),
+        (
+            "(A : Type 0) → HLevel (suc (suc (suc zero))) (Maybe A)",
+            "A = hlevel",
+        ),
+        (
+            "(A : Type 0) (x y : A) → IsSet (Path A x y)",
+            "A x y = hlevel",
+        ),
+        (
+            "(A : Type 0) (x y : A) → IsProp (Id A x y)",
+            "A x y = hlevel",
+        ),
+    ] {
+        let (status, said, _) = told_after(extra, goal, proof);
+        assert_eq!(
+            status,
+            Status::Rejected,
+            "{goal} unexpectedly admitted: {said}"
+        );
+    }
 }

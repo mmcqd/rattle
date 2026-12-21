@@ -27,6 +27,14 @@ pub struct Hypothesis {
     pub ty: Val,
 }
 
+#[derive(Clone, Copy)]
+pub struct FieldHyp {
+    pub var: Val,
+    pub term: Tm,
+    pub at_depth: u32,
+    pub ty: Val,
+}
+
 impl Hypothesis {
     pub(super) fn proof(&self) -> Proof {
         let (val, by) = (self.var, By::Variable(self.level));
@@ -42,6 +50,8 @@ pub struct Seeker<'e, 'a, 'h> {
     pub cx: Cx,
     /// in the order in which they were bound
     pub hypotheses: Vec<Hypothesis>,
+    /// level-saying fields projected from record hypotheses (populated by `hlevel`)
+    pub field_hyps: Vec<FieldHyp>,
     /// for the next fit alone: arguments that count where they have the type, and whose types tell levels
     pub proposed: Option<Vec<Option<Val>>>,
     /// the goal that was asked about last: how many arguments it takes, and what is left then
@@ -157,15 +167,26 @@ impl<'e, 'a, 'h> Seeker<'e, 'a, 'h> {
     /// The hypotheses are the call's, and then the variables by which `cx` extends its context.
     pub fn new(tc: &'e mut Tc<'a, 'h>, rules: &'e mut Rules, cx: Cx) -> Self {
         tc.needs_the_hypotheses();
+        Self::build(tc, rules, cx, true)
+    }
+
+    /// Like [`Seeker::new`], but reads only the variables by which `cx` extends `tc.cx`, without requesting the call's hypotheses.
+    pub fn without_hypotheses(tc: &'e mut Tc<'a, 'h>, rules: &'e mut Rules, cx: Cx) -> Self {
+        Self::build(tc, rules, cx, false)
+    }
+
+    fn build(tc: &'e mut Tc<'a, 'h>, rules: &'e mut Rules, cx: Cx, with_outer: bool) -> Self {
         let since = (tc.cx.depth..cx.depth)
             .filter(|&l| matches!(tc.m.entry_at(cx, l), Entry::Var | Entry::Let));
-        let levels = Vec::from_iter(tc.reach.iter().copied().chain(since));
+        let outer = if with_outer { &tc.reach[..] } else { &[] };
+        let levels = Vec::from_iter(outer.iter().copied().chain(since));
         let typed = |level| {
             let (var, ty) = (tc.m.value_at(cx, level), tc.m.type_at(cx, level));
             (ty != Val::NONE && var != Val::DEAD).then_some(Hypothesis { var, level, ty })
         };
         Seeker {
             hypotheses: levels.into_iter().filter_map(typed).collect(),
+            field_hyps: Vec::new(),
             tc,
             rules,
             cx,
@@ -297,6 +318,12 @@ impl<'e, 'a, 'h> Seeker<'e, 'a, 'h> {
                 return Some(it.proof());
             }
         }
+        for k in (0..self.field_hyps.len()).rev() {
+            let (var, ty) = (self.field_hyps[k].var, self.field_hyps[k].ty);
+            if self.is_of_type(ty, goal) {
+                return Some(Proof::plain(var));
+            }
+        }
         None
     }
 
@@ -425,6 +452,26 @@ impl<'e, 'a, 'h> Seeker<'e, 'a, 'h> {
                 let read = || self.tc.premises(self.cx, ty, &[]).into();
                 let premise = laid.premise.get_or_init(read).clone();
                 rules.push(Rule::Hypothesis(level, ty, premise));
+            }
+        }
+        for k in (0..self.field_hyps.len()).rev() {
+            let FieldHyp {
+                term, at_depth, ty, ..
+            } = self.field_hyps[k];
+            if self.tc.m.force(ty).tag() != Tag::Pi {
+                continue;
+            }
+            let laid = self.laid_out(ty);
+            if laid.args.len() <= takes {
+                continue;
+            }
+            let sifts = self.rules.search.searches;
+            let read = || sifts.then(|| self.tc.heads_within(Some(&laid.open), laid.end))?;
+            let its = laid.heads.get_or_init(read);
+            if may_fit(self, its.as_ref(), false) {
+                let read = || self.tc.premises(self.cx, ty, &[]).into();
+                let premise = laid.premise.get_or_init(read).clone();
+                rules.push(Rule::Field(term, at_depth, ty, premise));
             }
         }
         let (facts, mut listed) = (self.rules.has.facts.clone(), Vec::new());

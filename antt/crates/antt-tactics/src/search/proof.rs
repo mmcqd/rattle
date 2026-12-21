@@ -77,7 +77,7 @@ impl State {
     }
 
     /// The listed terms that stand in the proof, or of which a field or a made fact does; each once. A listed constant in it is marked as having served.
-    pub(super) fn used_by(&self, proof: By) -> Vec<usize> {
+    pub(crate) fn used_by(&self, proof: By) -> Vec<usize> {
         let (mut left, mut seen, mut used) = (vec![proof], antt_values::Set::default(), Vec::new());
         while let Some(by) = left.pop() {
             match by {

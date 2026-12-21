@@ -4,6 +4,7 @@
 //! `hlevel` (s4 §4.13): `IsProp T`, `IsSet T`, `Discrete T` and `Dec (a ≡ b)` by the structure of the type. At each part every rule is tried, with no bound,
 //! so the verdict hangs on no order. It ends by the question where a premise leads.
 
+pub mod higher;
 pub mod leads;
 pub mod shape;
 
@@ -13,40 +14,113 @@ use crate::no::{Class, Part};
 use crate::rules::{Fact, Given as Term, Listed, Lists, Taken, Unopened};
 use crate::search::fit::{Instance, Rule};
 use crate::search::proof::Proof;
-use crate::search::seeker::{Ending, Seeker};
+use crate::search::seeker::{Ending, FieldHyp, Seeker};
 use crate::search::{List, determined};
 use crate::{Given, Made, No, Res, Tc};
 use antt_tree::finding::Kind;
-use antt_values::{Cx, Node, Tag, Tm, Val, View};
-use leads::{DECIDED, Leads};
+use antt_values::{Binder, Cx, Name, Node, Tag, Tm, Val, View};
+use leads::{Leads, LevelKind};
 use shape::{Cases, Sum, goes_by_cases};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-/// The prelude's lemmas that `hlevel` names; from `FIRST_RULE` on they are its own rules.
-pub(crate) const LEVELS: [&str; 14] = [
+/// How a built-in or shape rule behaves during search.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Strategy {
+    Direct,
+    Across,
+    AcrossAndReport,
+}
+
+impl Strategy {
+    fn is_across(self) -> bool {
+        self != Strategy::Direct
+    }
+
+    fn tells_across(self) -> bool {
+        self == Strategy::AcrossAndReport
+    }
+}
+
+/// Helper lemmas in `Prim.Derive` used by `shape`/`higher` builders (not added as search rules).
+const HELPERS: &[&str] = &[
+    "retract_contr",
     "retract_prop",
     "retract_set",
     "always",
     "retract_discrete",
-    "path_prop",
-    "prop_path",
-    "Σ_prop",
-    "Σ_set",
-    "Π_prop",
-    "Π_set",
-    "⊥_prop",
-    "∥∥₁_prop",
-    "×_discrete",
-    "prop→set",
+    "hlevel_suc",
+    "retract_hlevel",
+    "PathP_retract",
+    "Id_retract",
+    "Π_hlevel",
+    "Σ_hlevel",
+    "Or_hlevel",
+    "other_way",
+    "id_to_path",
+    "path_to_id",
+    "id_path_id",
+    "prop→path_p",
 ];
-const ALWAYS: usize = 2;
-const FIRST_RULE: usize = 4;
-const EMPTY: usize = 10;
 
-/// The listed rules and then `hlevel`'s own, and how many are listed.
+/// Built-in search rules in `Prim.Derive`, each paired with its search [`Strategy`].
+const BUILTIN_RULES: &[(&str, Strategy)] = &[
+    ("path_prop", Strategy::AcrossAndReport),
+    ("set→path_p_prop", Strategy::AcrossAndReport),
+    ("prop_path", Strategy::Across),
+    ("prop→path_contr", Strategy::Across),
+    ("Unit_contr", Strategy::Direct),
+    ("Π_contr", Strategy::Direct),
+    ("Σ_contr", Strategy::Direct),
+    ("IsContr_prop", Strategy::Direct),
+    ("IsProp_prop", Strategy::Direct),
+    ("Σ_prop", Strategy::Direct),
+    ("Σ_set", Strategy::Direct),
+    ("Π_prop", Strategy::Direct),
+    ("Π_set", Strategy::Direct),
+    ("⊥_prop", Strategy::Direct),
+    ("∥∥₁_prop", Strategy::Direct),
+    ("×_discrete", Strategy::Direct),
+    ("contr→prop", Strategy::Across),
+    ("prop→set", Strategy::Across),
+];
+
+/// Every `Prim.Derive` lemma that `hlevel` names directly.
+pub(crate) fn lemmas() -> impl Iterator<Item = &'static str> {
+    HELPERS
+        .iter()
+        .copied()
+        .chain(BUILTIN_RULES.iter().map(|&(name, _)| name))
+}
+
+/// Which shape-generated rule is being attempted for a goal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShapeKind {
+    /// Direct structural rule (empty record, record/data retract, Π/Σ/Or/PathP at higher k)
+    Direct,
+    /// Across: `HLevel(k + 1) A → HLevel(k) (Path A a b)` for `k >= 2`
+    PathDown,
+    /// Across: `HLevel(k - 1) T → HLevel(k) T` for `k >= 3`
+    StepUp,
+}
+
+impl ShapeKind {
+    fn strategy(self) -> Strategy {
+        match self {
+            ShapeKind::Direct => Strategy::Direct,
+            ShapeKind::PathDown => Strategy::AcrossAndReport,
+            ShapeKind::StepUp => Strategy::Across,
+        }
+    }
+}
+
+/// The listed rules and then `hlevel`'s own, how many are listed, and each built-in rule's strategy.
 #[derive(Clone)]
-pub struct Rules(Vec<Fact>, usize);
+pub struct Rules {
+    facts: Vec<Fact>,
+    listed: usize,
+    own_strategies: Vec<Strategy>,
+}
 
 /// The types of which the two speak, if both say one level.
 pub fn of_one_level(tc: &mut Tc, cx: Cx, one: Val, other: Val) -> Option<(Val, Val)> {
@@ -56,7 +130,7 @@ pub fn of_one_level(tc: &mut Tc, cx: Cx, one: Val, other: Val) -> Option<(Val, V
 
 /// Whether the type says a level under its binders.
 pub fn says_a_level(tc: &mut Tc, cx: Cx, ty: Val) -> bool {
-    tc.level_under(cx, ty, 2).is_some()
+    tc.level_under(cx, ty, 2).is_some() || tc.level_under(cx, ty, 0).is_some()
 }
 
 /// A step at a type that could lead on forever.
@@ -94,18 +168,22 @@ type Since<'s> = Option<&'s [Val]>;
 
 #[derive(Default)]
 struct Search {
+    /// depth of the context where this `hlevel` search began (for `failed_before` / `end_of`)
+    base_depth: u32,
     /// of each fact that carries a statement along a retract: the places of the two types, the two functions and the path
     retracts: Vec<Option<[usize; 5]>>,
     cases: Cases,
     listed: usize,
+    /// search strategy for each built-in rule in `facts[listed..]`
+    own_strategies: Vec<Strategy>,
     /// what a goal that says no level may end in
     wanted: Vec<Ending>,
-    /// the goals proved, each with how much was bound there
-    proved: Vec<(Tm, usize, Val)>,
+    /// the goals proved, each with how much was bound there and the list entries used
+    proved: Vec<(Tm, usize, Val, Vec<usize>)>,
     bound: Vec<Bound>,
     failed: Vec<Failed>,
     /// the goals to which steps across have led and that are done with
-    row: Vec<(Val, Option<Val>)>,
+    row: Vec<(Val, Option<(Val, Vec<usize>)>)>,
     /// where those of the innermost row begin
     row_from: usize,
     met_again: bool,
@@ -117,11 +195,15 @@ struct Search {
     cut_at: Vec<usize>,
     /// such a premise is looked at again in normal form
     normal_forms: bool,
+    /// whether to record listed entry indices used in proofs (for `ext` idle-entry notes)
+    track_used: bool,
+    /// deduplicated list entry indices used in the current subgoal's proof
+    used_entries: Vec<usize>,
 }
 
 impl Seeker<'_, '_, '_> {
     fn end_of(&mut self, ty: Val) -> Ending {
-        self.tc.end_of(ty, self.tc.cx.depth)
+        self.tc.end_of(ty, self.cx.depth)
     }
 
     fn decides(&mut self, ty: Val) -> bool {
@@ -189,14 +271,14 @@ impl Seeker<'_, '_, '_> {
         Some([a, b?, to, from, back])
     }
 
-    /// The fact fitted at the pairs of what stands for its first type; and the pairs.
+    /// The fact fitted at the pairs of what stands for its first type; and the replaced type and pairs.
     fn along_a_retract(
         &mut self,
         (n, places): (usize, [usize; 5]),
         goal: Val,
         cases: &mut Cases,
         way: Option<usize>,
-    ) -> Res<Option<(Tm, Instance)>> {
+    ) -> Res<Option<((Val, Tm), Instance)>> {
         let (cx, facts, mut noted) = (self.cx, self.rules.has.facts.clone(), self.binds());
         let fits = self.tc.instance(
             cx,
@@ -213,6 +295,7 @@ impl Seeker<'_, '_, '_> {
         let Some(Some(made)) = made else {
             return Ok(None);
         };
+        let replaced = record.expect("checked above");
         let m = &mut *self.tc.m;
         let [pairs, to, from] = [0, 1, 2].map(|k| m.eval_in(cx.env, made[k]));
         let (back, mut proposed) = (
@@ -225,7 +308,7 @@ impl Seeker<'_, '_, '_> {
             .for_each(|(&place, made)| proposed[place] = Some(made));
         self.proposed = Some(proposed);
         let fitted = self.fits(&Rule::Fact(n), goal);
-        Ok(fitted.map(|fitted| (made[0], fitted)))
+        Ok(fitted.map(|fitted| ((replaced, made[0]), fitted)))
     }
 
     /// What makes of a proof of `rest` the constant function from `dom`: a call, so that the proof stands under no binder.
@@ -238,13 +321,19 @@ impl Seeker<'_, '_, '_> {
             }
         };
         let [k, l] = [dom, rest].map(kan);
-        let head = self.tc.of_levels(ALWAYS, &[k?, l?])?;
+        let head = self.tc.derive_def("always", &[k?, l?])?;
         let head = self.tc.m.eval_in(self.cx.env, head);
         Some(self.tc.m.apps(head, [dom, rest]))
     }
 }
 
 impl Search {
+    fn note_used(&mut self, entry: usize) {
+        if self.track_used && !self.used_entries.contains(&entry) {
+            self.used_entries.push(entry);
+        }
+    }
+
     fn serves(&self, j: usize) -> bool {
         self.bound[j].ends_in.is_none_or(|its| self.is_wanted(its))
     }
@@ -266,11 +355,7 @@ impl Search {
         if !self.failed.iter().any(|it| met(&it)) {
             return false;
         }
-        let (now, depth, terms) = (
-            self.bound_now(seeker),
-            seeker.tc.cx.depth,
-            seeker.tc.m.terms,
-        );
+        let (now, depth, terms) = (self.bound_now(seeker), self.base_depth, seeker.tc.m.terms);
         let mut named = vec![false; now.len()];
         for j in (0..=now.len()).rev() {
             if j == now.len() || named[j] || self.serves(j) {
@@ -336,6 +421,13 @@ impl Search {
     fn prove(&mut self, seeker: &mut Seeker, goal: Val, since: Since) -> Came {
         seeker.tc.m.deeper();
         if let Some(proof) = seeker.closes(goal) {
+            if self.track_used {
+                for k in seeker.rules.search.used_by(proof.by) {
+                    if let Some(entry) = seeker.rules.has.givens.get(k).and_then(|g| g.entry) {
+                        self.note_used(entry);
+                    }
+                }
+            }
             return Ok(Ok(proof.val));
         }
         let from = self.barred_by.len();
@@ -347,7 +439,9 @@ impl Search {
         };
         match self.as_a_whole(seeker, goal, since)? {
             // something may fit what stands under the two binders; not again for one type
-            Err(left) if level == DECIDED && !self.bars(seeker, (ty, Step::Entering)) => {
+            Err(left)
+                if level == LevelKind::Discrete && !self.bars(seeker, (ty, Step::Entering)) =>
+            {
                 let told = seeker.told(goal);
                 if self.failed_before(seeker, told, true) {
                     return Ok(Err(left));
@@ -419,8 +513,10 @@ impl Search {
         };
         // an argument that the rest does not name, and that can prove nothing, is not bound
         let its = seeker.end_of(dom);
-        let idle =
-            !self.is_wanted(its) && !says_a_level(seeker.tc, cx, dom) && !seeker.decides(dom);
+        let dom_is_level = says_a_level(seeker.tc, cx, dom);
+        let may_hold_fields = !dom_is_level && ends_in_record(seeker.tc, cx, dom);
+        let idle = !self.is_wanted(its) && !dom_is_level && !seeker.decides(dom);
+        let mut record_fields: Option<Vec<FieldHyp>> = None;
         if idle {
             let (under, x) = seeker.tc.m.assume(cx, dom);
             let rest = seeker.tc.m.pi_cod(pi, x);
@@ -435,17 +531,34 @@ impl Search {
                 && let Some(always) = seeker.always(dom, rest)
             {
                 let came = self.prove(seeker, rest, since)?;
-                // a later argument may have come to want it
-                if came.is_ok() || !self.is_wanted(its) {
+                // a later argument may have come to want it, or a record / Π-record may carry level fields
+                let has_level_fields = if came.is_err() && !self.is_wanted(its) && may_hold_fields {
+                    let found = level_fields_of(seeker.tc, under, &[(x, dom, cx.depth)]);
+                    let non_empty = !found.is_empty();
+                    record_fields = Some(found);
+                    non_empty
+                } else {
+                    false
+                };
+                if came.is_ok() || (!self.is_wanted(its) && !has_level_fields) {
                     return Ok(came.map(|it| seeker.tc.m.app(always, it)));
                 }
             }
         }
+        let record_fields = match record_fields {
+            Some(found) => found,
+            None if may_hold_fields => {
+                let (under, x) = seeker.tc.m.assume(cx, dom);
+                level_fields_of(seeker.tc, under, &[(x, dom, cx.depth)])
+            }
+            None => Vec::new(),
+        };
+        let has_level_fields = !record_fields.is_empty();
         let wants = seeker.wanted_by(dom);
         self.bound.push(Bound {
             ty: dom,
             told: None,
-            ends_in: idle.then_some(its),
+            ends_in: (idle && !has_level_fields).then_some(its),
             wants,
         });
         while let Some(j) =
@@ -455,9 +568,18 @@ impl Search {
         }
         let (in_the_row, mut inside) = (self.row.len(), Tm(0));
         let entered = seeker.enters(pi, |seeker, inner| {
+            let had_fields = seeker.field_hyps.len();
+            if has_level_fields {
+                for f in record_fields {
+                    let ty = f.ty;
+                    seeker.field_hyps.push(f);
+                    self.wanted.extend(seeker.wanted_by(ty));
+                }
+            }
             let met = self.met_again;
             let came = self.while_the_row_grows(seeker, inner, since, Self::prove)?;
             self.met_again |= met;
+            seeker.field_hyps.truncate(had_fields);
             Ok(came.map_err(|left| inside = left).ok())
         })?;
         self.bound.pop();
@@ -495,29 +617,48 @@ impl Search {
     fn as_a_whole(&mut self, seeker: &mut Seeker, goal: Val, since: Since) -> Came {
         let in_a_row = since.is_some_and(|it| !it.is_empty());
         if in_a_row {
-            let mut met = since
+            let found = since
                 .unwrap_or_default()
                 .iter()
                 .map(|&it| (it, None))
-                .chain(self.row[self.row_from..].iter().copied());
-            if let Some((_, proof)) = met.find(|it| seeker.converts(goal, it.0)) {
+                .chain(
+                    self.row[self.row_from..]
+                        .iter()
+                        .map(|(g, p)| (*g, p.as_ref())),
+                )
+                .find(|it| seeker.converts(goal, it.0))
+                .map(|(_, p)| p.cloned());
+            if let Some(proof) = found {
                 self.met_again |= proof.is_none();
-                return Ok(proof.ok_or_else(|| seeker.written(goal)));
+                return match proof {
+                    Some((val, used)) => {
+                        for entry in used {
+                            self.note_used(entry);
+                        }
+                        Ok(Ok(val))
+                    }
+                    None => Ok(Err(seeker.written(goal))),
+                };
             }
         }
         let told = seeker.told(goal);
         // what happens to have been proved before is not at hand: the order would tell
-        if let Some(it) = self
+        if let Some((proof, used)) = self
             .proved
             .iter()
             .find(|it| since.is_some() && it.0 == told)
+            .map(|it| (it.2, it.3.clone()))
         {
-            return Ok(Ok(it.2));
+            for entry in used {
+                self.note_used(entry);
+            }
+            return Ok(Ok(proof));
         }
         if self.failed_before(seeker, told, false) {
             return Ok(Err(seeker.written(goal)));
         }
         let from = self.barred_by.len();
+        let saved_used = std::mem::take(&mut self.used_entries);
         let came = if since == Some(&[]) {
             let outer = (
                 std::mem::replace(&mut self.row_from, self.row.len()),
@@ -530,9 +671,18 @@ impl Search {
         } else {
             self.by_the_rules(seeker, goal, since)?
         };
-        self.row.extend(in_a_row.then_some((goal, came.ok())));
+        let sub_used = std::mem::replace(&mut self.used_entries, saved_used);
+        if came.is_ok() {
+            for &entry in &sub_used {
+                self.note_used(entry);
+            }
+        }
+        self.row
+            .extend(in_a_row.then(|| (goal, came.ok().map(|v| (v, sub_used.clone())))));
         match came {
-            Ok(proof) if since.is_some() => self.proved.push((told, self.bound.len(), proof)),
+            Ok(proof) if since.is_some() => {
+                self.proved.push((told, self.bound.len(), proof, sub_used));
+            }
             Err(_) if since.is_some() && !in_a_row => self.fails(seeker, told, false, from),
             _ => {}
         }
@@ -548,25 +698,67 @@ impl Search {
             self.retracts.len(),
             seeker.rules.has.facts.clone(),
         );
-        let across = |number: usize| [own, own + 1, all.wrapping_sub(1)].contains(&number);
         let found = seeker.rules_for(goal);
-        let numbered = |rule: Rule| match &rule {
-            Rule::Fact(n) => (*n, facts[*n].of.premise(seeker.tc).contains(&true), rule),
-            Rule::Hypothesis(level, _, premise) => {
-                (all + 1 + *level as usize, premise.contains(&true), rule)
+        let numbered = |(rule, kind): (Rule, Option<ShapeKind>)| match &rule {
+            Rule::Fact(n) => {
+                let strategy = n
+                    .checked_sub(own)
+                    .and_then(|offset| self.own_strategies.get(offset).copied())
+                    .unwrap_or(Strategy::Direct);
+                (
+                    *n,
+                    facts[*n].of.premise(seeker.tc).contains(&true),
+                    strategy,
+                    rule,
+                    kind,
+                )
             }
-            _ => (all, true, rule),
+            Rule::Hypothesis(level, _, premise) => (
+                all + 1 + *level as usize,
+                premise.contains(&true),
+                Strategy::Direct,
+                rule,
+                kind,
+            ),
+            Rule::Field(_, at_depth, _, premise) => (
+                all + 1 + *at_depth as usize,
+                premise.contains(&true),
+                Strategy::Direct,
+                rule,
+                kind,
+            ),
+            _ => (
+                all,
+                true,
+                kind.map_or(Strategy::Direct, ShapeKind::strategy),
+                rule,
+                kind,
+            ),
         };
-        let mut rules = Vec::from_iter(found.into_iter().chain([Rule::Shape(None)]).map(numbered));
-        rules.sort_by_key(|&(n, takes, _)| (across(n), takes, !(own..=all).contains(&n)));
+        let mut rules = Vec::from_iter(
+            found
+                .into_iter()
+                .map(|r| (r, None))
+                .chain([
+                    (Rule::Shape(None), Some(ShapeKind::Direct)),
+                    (Rule::Shape(None), Some(ShapeKind::PathDown)),
+                    (Rule::Shape(None), Some(ShapeKind::StepUp)),
+                ])
+                .map(numbered),
+        );
+        rules.sort_by_key(|&(n, takes, strategy, _, _)| {
+            (strategy.is_across(), takes, !(own..=all).contains(&n))
+        });
         let mut rules =
-            VecDeque::from_iter(rules.into_iter().map(|it| (it.2, it.0, across(it.0), None)));
+            VecDeque::from_iter(rules.into_iter().map(|(n, _, strategy, rule, kind)| {
+                (rule, n, strategy, strategy.is_across(), None, kind)
+            }));
         let (ways, mut by_cases) = (
             self.cases.sums.as_ref().map_or(0, |sums| sums.len().max(1)),
             VecDeque::new(),
         );
         let (mut left, mut written, mut computed) = (Vec::new(), None, None);
-        'rules: while let Some((mut rule, number, last, way)) =
+        'rules: while let Some((mut rule, number, strategy, last, way, shape_kind)) =
             rules.pop_front().or_else(|| by_cases.pop_front())
         {
             let met = self.cases.met.len();
@@ -575,23 +767,29 @@ impl Search {
                     seeker.along_a_retract((*n, places), goal, &mut self.cases, way)?
                 }
                 Rule::Shape(made) => {
-                    *made = seeker.tc.by_its_shape(cx, goal, &mut self.cases, way);
+                    *made = match shape_kind {
+                        Some(ShapeKind::PathDown) => seeker.tc.by_path_down(cx, goal),
+                        Some(ShapeKind::StepUp) => seeker.tc.by_step_up(cx, goal),
+                        _ => seeker.tc.by_its_shape(cx, goal, &mut self.cases, way),
+                    };
                     None
                 }
                 _ => None,
             };
             if self.cases.met.len() > met && !plain {
                 by_cases.extend((0..ways).map(|way| {
-                    (
-                        if number == all {
-                            Rule::Shape(None)
-                        } else {
-                            Rule::Fact(number)
-                        },
-                        number,
-                        true,
-                        Some(way),
-                    )
+                    if number == all {
+                        (
+                            Rule::Shape(None),
+                            number,
+                            Strategy::Direct,
+                            true,
+                            Some(way),
+                            Some(ShapeKind::Direct),
+                        )
+                    } else {
+                        (Rule::Fact(number), number, strategy, true, Some(way), None)
+                    }
                 }));
             }
             let (pairs, fitted) = match along {
@@ -601,10 +799,11 @@ impl Search {
             };
             let Some(mut fitted) = fitted else { continue };
             let (a_sum, to_a_sum) = way.map_or((false, false), |_| self.cases.last);
-            let tells = !last || number == own || way.is_some();
+            let tells = !last || strategy.tells_across() || way.is_some();
+            let had_used = self.used_entries.len();
             while let Some(premise) = seeker.premise(&mut fitted) {
                 let leads = match premise {
-                    _ if across(number) => Leads::Across,
+                    _ if strategy.is_across() => Leads::Across,
                     _ if !plain && !(own..=all).contains(&number) => {
                         let known =
                             written.get_or_insert_with(|| seeker.tc.wholes(cx, goal, false));
@@ -632,7 +831,10 @@ impl Search {
                     _ => leads,
                 };
                 if plain || leads == Leads::Across && !last {
-                    rules.extend((!plain).then_some((rule, number, true, None)));
+                    self.used_entries.truncate(had_used);
+                    rules.extend(
+                        (!plain).then_some((rule, number, strategy, true, None, shape_kind)),
+                    );
                     continue 'rules;
                 }
                 let anew = (leads == Leads::Anew)
@@ -666,11 +868,27 @@ impl Search {
                     left.len()
                 };
                 left.splice(at..at, inside);
+                self.used_entries.truncate(had_used);
                 continue 'rules;
             }
             if let Some(proof) = seeker.made(fitted) {
+                if self.track_used {
+                    for k in seeker.rules.search.used_by(proof.by) {
+                        if let Some(entry) = seeker.rules.has.givens.get(k).and_then(|g| g.entry) {
+                            self.note_used(entry);
+                        }
+                    }
+                    if let Rule::Fact(n) = rule
+                        && n < self.listed
+                        && let Some(f) = facts.get(n)
+                        && f.of.entry != usize::MAX
+                    {
+                        self.note_used(f.of.entry);
+                    }
+                }
                 return Ok(Ok(proof.val));
             }
+            self.used_entries.truncate(had_used);
         }
         // at a statement that is no path, a premise that ends in one is a side road
         let choice = left.len() > 1 && seeker.end_of(goal).0 == 0;
@@ -690,7 +908,7 @@ impl Search {
                 .map(|&d| (d, tc.m.data(d)))
                 .filter(|it| goes_by_cases(it.1)),
         );
-        (self.cases.a_set || !met.is_empty()).then_some(())?;
+        (self.cases.a_set || self.cases.higher || !met.is_empty()).then_some(())?;
         for f in &seeker.rules.has.facts[..self.listed] {
             for it in tc.statement(seeker.cx, f.proves, false).subjects {
                 let it = tc.m.force(it);
@@ -699,7 +917,15 @@ impl Search {
                 }
             }
         }
+        if self.cases.higher
+            && let Some(or_d) = higher::or_data_id(tc)
+            && let Some(sum) = tc.a_sum(or_d)
+            && !sums.contains(&sum)
+        {
+            sums.push(sum);
+        }
         (self.cases.a_set
+            || self.cases.higher
             || met
                 .iter()
                 .any(|it| it.1.cons.len() < 2 || sums.iter().any(|sum| sum.0 != it.0)))
@@ -756,21 +982,36 @@ fn is_a_copy(it: &Fact) -> bool {
 }
 
 fn and_its_own(tc: &mut Tc, mut facts: Vec<Fact>) -> Rules {
-    let (listed, mut heads) = (facts.len(), Vec::new());
-    for name in &LEVELS[FIRST_RULE..] {
+    let (listed, mut own_strategies) = (facts.len(), Vec::new());
+    for &(name, strategy) in BUILTIN_RULES {
         let Some(d) = tc.built_in(&format!("Prim.Derive.{name}")) else {
             continue;
         };
         let levels = Rc::<[u32]>::from_iter((0..tc.m.levels_of(d)).map(|j| tc.pattern_level(j)));
         let own = Vec::from_iter(levels.iter().map(|&p| tc.m.level_param(p)));
         let term = tc.def(d, &own);
-        heads.extend(
-            tc.type_of_lemma(tc.cx, term)
-                .map(|ty| unopened(Lemma::Term(term), usize::MAX, ty, levels, Rc::default())),
+        let Some(ty) = tc.type_of_lemma(tc.cx, term) else {
+            continue;
+        };
+        let added = opened(
+            tc,
+            vec![unopened(
+                Lemma::Term(term),
+                usize::MAX,
+                ty,
+                levels,
+                Rc::default(),
+            )],
+            &[],
         );
+        own_strategies.resize(own_strategies.len() + added.len(), strategy);
+        facts.extend(added);
     }
-    facts.extend(opened(tc, heads, &[]));
-    Rules(facts, listed)
+    Rules {
+        facts,
+        listed,
+        own_strategies,
+    }
 }
 
 /// With `cx` for the call's context.
@@ -804,10 +1045,48 @@ pub fn rules_of(tc: &mut Tc, cx: Cx, entries: &[(Lemma, Rc<[bool]>, Val, usize)]
     })
 }
 
+pub(crate) fn rules_from_facts(tc: &mut Tc, facts: Vec<Fact>) -> Rules {
+    and_its_own(tc, facts)
+}
+
 pub fn by_these_rules(tc: &mut Tc, cx: Cx, rules: &Rules, goal: Val) -> Option<Tm> {
     standing_in(tc, cx, |tc| {
-        proof(tc, (Vec::new(), Rc::default()), rules.clone(), goal, false).ok()
+        proof(
+            tc,
+            cx,
+            (Vec::new(), Rc::default()),
+            rules.clone(),
+            goal,
+            false,
+            true,
+            None,
+        )
+        .ok()
     })
+}
+
+/// Like [`by_these_rules`], keeping `tc.cx` at the call's context so `Lemma::Term` entries
+/// shift properly into `cx` and variables bound between `tc.cx` and `cx` are exposed as hypotheses.
+pub(crate) fn prove_in(
+    tc: &mut Tc,
+    cx: Cx,
+    givens: Vec<Term>,
+    rules: &Rules,
+    goal: Val,
+    used: &mut Vec<usize>,
+) -> Option<Tm> {
+    let use_hyps = !tc.bars_the_hypotheses();
+    proof(
+        tc,
+        cx,
+        (givens, Rc::default()),
+        rules.clone(),
+        goal,
+        false,
+        use_hyps,
+        Some(used),
+    )
+    .ok()
 }
 
 pub fn hlevel(tc: &mut Tc, given: Given) -> Res<Made> {
@@ -817,30 +1096,173 @@ pub fn hlevel(tc: &mut Tc, given: Given) -> Res<Made> {
     let plain = anew(tc, list.facts.iter().filter(|it| is_a_copy(it)), &[]);
     let rules = and_its_own(tc, [&list.facts[..], &plain].concat());
     // (what is spelled as it is wanted comes first)
-    let (listed, notes) = ((list.givens, list.listed), tc.notes.len());
-    let mut found = proof(tc, listed.clone(), rules.clone(), tc.goal, true);
+    let (listed, notes, cx) = ((list.givens, list.listed), tc.notes.len(), tc.cx);
+    let mut found = proof(
+        tc,
+        cx,
+        listed.clone(),
+        rules.clone(),
+        tc.goal,
+        true,
+        true,
+        None,
+    );
     if found.as_ref().is_err_and(|no| no.looked()) && tc.turns_to_eta() {
         tc.notes.truncate(notes);
-        found = proof(tc, listed, rules, tc.goal, true);
+        found = proof(tc, cx, listed, rules, tc.goal, true, true, None);
     }
     found.map(Made::of)
 }
 
+/// Maximum leading term `Π` binders peeled when looking for level-saying record fields under `Π`.
+const PI_RECORD_DEPTH: usize = 16;
+
+/// Whether `ty` is a record or a term `Π`-telescope ending in a record.
+fn ends_in_record(tc: &mut Tc, mut cx: Cx, mut ty: Val) -> bool {
+    for _ in 0..=PI_RECORD_DEPTH {
+        let forced = tc.m.force(ty);
+        if tc.m.record_fields(forced).is_some() {
+            return true;
+        }
+        let Some((dom, pi)) = tc.term_pi(forced) else {
+            return false;
+        };
+        let x;
+        (cx, x) = tc.m.assume(cx, dom);
+        ty = tc.m.pi_cod(pi, x);
+    }
+    false
+}
+
+/// Peels leading term `Π` binders from `(base_val, base_tm) : base_ty` in `cx`; if the codomain is a
+/// record, extracts any level-saying fields of that record and re-abstracts them over the `Π` binders.
+fn extract_pi_record_fields(
+    tc: &mut Tc,
+    cx: Cx,
+    base_val: Val,
+    base_tm: Tm,
+    base_ty: Val,
+    out: &mut Vec<FieldHyp>,
+) {
+    let mut under = cx;
+    let mut cur_val = base_val;
+    let mut cur_ty = base_ty;
+    let mut binders: Vec<(Name, Tm)> = Vec::new();
+    while binders.len() < PI_RECORD_DEPTH
+        && let Some((dom, pi)) = tc.term_pi(cur_ty)
+    {
+        let name = tc.m.terms.binder(tc.m.text_in(pi));
+        let dom_tm = tc.m.quote(under, dom);
+        let (next_cx, x) = tc.m.assume(under, dom);
+        cur_val = tc.m.app(cur_val, x);
+        cur_ty = tc.m.pi_cod(pi, x);
+        binders.push((name, dom_tm));
+        under = next_cx;
+    }
+    if binders.is_empty() {
+        return;
+    }
+    let forced_cod = tc.m.force(cur_ty);
+    if tc.m.record_fields(forced_cod).is_none() || says_a_level(tc, under, cur_ty) {
+        return;
+    }
+    let found = crate::fields::of(tc, under.depth, &[(cur_val, cur_ty)]);
+    if found.fields.is_empty() {
+        return;
+    }
+    let m = binders.len() as u32;
+    let f_tm = tc.m.shift(base_tm, m);
+    let args: Vec<Tm> = (0..m).rev().map(|j| tc.m.out().var(j)).collect();
+    let applied_tm = tc.app(f_tm, &args);
+    for it in &found.fields {
+        if says_a_level(tc, under, it.ty) {
+            let mut lam_tm = found.projected(tc, it, applied_tm);
+            let mut pi_ty_tm = tc.m.quote(under, it.ty);
+            for &(name, dom_tm) in binders.iter().rev() {
+                lam_tm = tc.m.out().lam(name, Binder::Term, lam_tm);
+                pi_ty_tm = tc.m.out().pi(name, dom_tm, pi_ty_tm);
+            }
+            let ty_val = tc.m.eval_in(cx.env, pi_ty_tm);
+            let val = tc.m.eval_in(cx.env, lam_tm);
+            out.push(FieldHyp {
+                var: val,
+                term: lam_tm,
+                at_depth: cx.depth,
+                ty: ty_val,
+            });
+        }
+    }
+}
+
+/// Extracts fields from record and `Π`-record roots `(var, ty, root_level)` in `cx` whose types assert
+/// an h-level or decidable equality (e.g. `𝓢.is_set`, `D.hom-set`, `λ q. (y.lower q).1`), so `hlevel`
+/// and `ext` can synthesize them automatically without requiring a `by` list.
+fn level_fields_of(tc: &mut Tc, cx: Cx, items: &[(Val, Val, u32)]) -> Vec<FieldHyp> {
+    let mut roots = Vec::new();
+    let mut root_levels = Vec::new();
+    let mut pi_items = Vec::new();
+    for &(var, ty, level) in items {
+        let forced = tc.m.force(ty);
+        if tc.m.record_fields(forced).is_some() {
+            roots.push((var, ty));
+            root_levels.push(level);
+        } else if !says_a_level(tc, cx, ty) && tc.term_pi(forced).is_some() {
+            pi_items.push((var, ty, level));
+        }
+    }
+    let mut out = Vec::new();
+    if !roots.is_empty() {
+        let found = crate::fields::of(tc, cx.depth, &roots);
+        for it in &found.fields {
+            let root_tm = tc.var(cx, root_levels[it.root]);
+            let proj_tm = found.projected(tc, it, root_tm);
+            if says_a_level(tc, cx, it.ty) {
+                out.push(FieldHyp {
+                    var: it.value,
+                    term: proj_tm,
+                    at_depth: cx.depth,
+                    ty: it.ty,
+                });
+            } else if tc.term_pi(it.ty).is_some() {
+                extract_pi_record_fields(tc, cx, it.value, proj_tm, it.ty, &mut out);
+            }
+        }
+    }
+    for (var, ty, level) in pi_items {
+        let root_tm = tc.var(cx, level);
+        extract_pi_record_fields(tc, cx, var, root_tm, ty, &mut out);
+    }
+    out
+}
+
+fn collect_level_fields(seeker: &mut Seeker, from_hyp: usize) {
+    let items: Vec<(Val, Val, u32)> = seeker.hypotheses[from_hyp..]
+        .iter()
+        .map(|h| (h.var, h.ty, h.level))
+        .collect();
+    let found = level_fields_of(seeker.tc, seeker.cx, &items);
+    seeker.field_hyps.extend(found);
+}
+
 fn proof(
     tc: &mut Tc,
+    cx: Cx,
     (givens, entries): (Vec<Term>, Rc<[Listed]>),
-    Rules(facts, listed): Rules,
+    Rules {
+        facts,
+        listed,
+        own_strategies,
+    }: Rules,
     goal: Val,
     heard: bool,
+    use_hyps: bool,
+    used: Option<&mut Vec<usize>>,
 ) -> Res<Tm> {
-    let (cx, has) = (
-        tc.cx,
-        Lists {
-            equations: Rc::default(),
-            givens,
-            facts: facts.into(),
-        },
-    );
+    let has = Lists {
+        equations: Rc::default(),
+        givens,
+        facts: facts.into(),
+    };
     let mut rules = crate::rules::Rules::of(has.clone(), Rc::default(), entries);
     (rules.left, rules.rounds.second) = ((u32::MAX, u32::MAX), true);
     let it = &mut rules.search;
@@ -851,10 +1273,18 @@ fn proof(
         it.keeps_the_listed,
         it.looks_up,
     ) = (true, false, true, true, false);
+    let mut seeker = if use_hyps {
+        Seeker::new(tc, &mut rules, cx)
+    } else {
+        Seeker::without_hypotheses(tc, &mut rules, cx)
+    };
     let (seeker, mut s) = (
-        &mut Seeker::new(tc, &mut rules, cx),
+        &mut seeker,
         Search {
+            base_depth: cx.depth,
             listed,
+            own_strategies,
+            track_used: used.is_some(),
             ..Search::default()
         },
     );
@@ -867,7 +1297,14 @@ fn proof(
                 .flatten(),
         );
     }
-    for ty in Vec::from_iter(seeker.hypotheses.iter().map(|it| it.ty)) {
+    collect_level_fields(seeker, 0);
+    for ty in Vec::from_iter(
+        seeker
+            .hypotheses
+            .iter()
+            .map(|it| it.ty)
+            .chain(seeker.field_hyps.iter().map(|it| it.ty)),
+    ) {
         s.wanted.extend(seeker.wanted_by(ty));
     }
     // a goal that says no level and is no path may be data: it is taken only where an entry ends in the same constant or variable
@@ -877,12 +1314,13 @@ fn proof(
         .map(|it| it.proves)
         .chain(has.givens.iter().map(|it| it.ty))
         .chain(a_level.then_some(goal));
-    let no_entry = its.0 == 0
+    let no_entry = !a_level
+        && its.0 == 0
         && (matches!(its.1, None | Some(Ending::RECORD | Ending::UNIVERSE))
             || !entries.any(|it| seeker.end_of(it) == its));
     s.by_discrete.0 = no_entry;
     let end = seeker.tc.open_some(goal, &[], usize::MAX).1;
-    if no_entry && (a_level || seeker.tc.decides_a_path(cx, end).is_none()) {
+    if no_entry && seeker.tc.decides_a_path(cx, end).is_none() {
         let mut no = No::new(
             Kind::TacticRefused,
             Class::CallIllFormed,
@@ -900,8 +1338,14 @@ fn proof(
     let left = loop {
         let left = match s.prove(seeker, goal, Some(&[]))? {
             Ok(proof) => {
+                if let Some(used) = used {
+                    used.append(&mut s.used_entries);
+                }
                 let tc = &mut *seeker.tc;
-                if (!a_level || its.0 == 0) && (tc.read_by_others() || tc.stands.unfoldable) {
+                if heard
+                    && (!a_level || its.0 == 0)
+                    && (tc.read_by_others() || tc.stands.unfoldable)
+                {
                     tc.note(tc.at, "hlevel-is-read-by-others", Vec::new());
                 }
                 return Ok(tc.m.quote_at(cx, proof, goal));
@@ -966,8 +1410,10 @@ fn proof(
     seeker.tc.has_refused(&no);
     let (tc, facts) = (&mut *seeker.tc, &seeker.rules.has.facts);
     let value = tc.m.eval_in(cx.env, left);
-    let of = [4, 2]
-        .into_iter()
+    let all_binds = tc.open_some(value, &[], usize::MAX).0.len();
+    let of = (0..=all_binds)
+        .rev()
+        .filter(|own| own % 2 == 0)
         .find_map(|own| tc.level_under(cx, value, own))
         .map(|it| tc.fold(it.0));
     let no_plain = of

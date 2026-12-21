@@ -8,8 +8,24 @@ use crate::tc::Tc;
 use antt_values::data::spine;
 use antt_values::{Cx, DataId, Level, Node, Set, Tag, Tm, Val, View};
 
-/// What `level_of` says of `Discrete T`. As for the levels 1 and 2, its lemma on retracts stands one place below.
-pub const DECIDED: u32 = 4;
+/// The h-level (or decidable equality) that a statement asserts of a type.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LevelKind {
+    /// Contractible (0), Prop (1), Set (2), Groupoid (3), 2-Groupoid (4), …
+    HLevel(u32),
+    /// `(x y : T) → Dec (Path T x y)`
+    Discrete,
+}
+
+impl LevelKind {
+    /// Number of leading term binders in `HLevel(k) T` or `Discrete T`.
+    pub fn ends(self) -> usize {
+        match self {
+            LevelKind::HLevel(k) => 2 * k as usize,
+            LevelKind::Discrete => 2,
+        }
+    }
+}
 
 /// A statement, read under its binders and beneath its plain paths.
 pub struct Read {
@@ -41,8 +57,8 @@ pub trait Leading {
     fn decided(&mut self, ty: Val) -> Option<Val>;
     fn decides_a_path(&mut self, cx: Cx, ty: Val) -> Option<(Val, Val, Val)>;
     fn a_plain_path(&mut self, cx: Cx, ty: Val) -> Option<(Val, Val, Val)>;
-    fn level_of(&mut self, cx: Cx, goal: Val) -> Option<(Val, u32)>;
-    fn level_under(&mut self, cx: Cx, ty: Val, own: usize) -> Option<(Val, u32)>;
+    fn level_of(&mut self, cx: Cx, goal: Val) -> Option<(Val, LevelKind)>;
+    fn level_under(&mut self, cx: Cx, ty: Val, own: usize) -> Option<(Val, LevelKind)>;
     fn is_bare(&mut self, cx: Cx, ty: Val) -> bool;
     fn statement(&mut self, cx: Cx, ty: Val, decisions: bool) -> Read;
     fn spelled(&mut self, cx: Cx, v: Val, whole: bool) -> Tm;
@@ -51,7 +67,13 @@ pub trait Leading {
     fn levels_at_the_head(&mut self, its: &Read) -> Option<Vec<Level>>;
     fn wholes(&mut self, cx: Cx, goal: Val, normal: bool) -> Wholes;
     fn bound_by_a_level(&mut self, cx: Cx, ty: Val, all: usize) -> u32;
-    fn leads(&mut self, cx: Cx, _: (&Wholes, Option<Tm>), premise: Val, normal: bool) -> Leads;
+    fn leads(
+        &mut self,
+        cx: Cx,
+        _: (&Wholes, Option<(Val, Tm)>),
+        premise: Val,
+        normal: bool,
+    ) -> Leads;
 }
 
 impl Leading for Tc<'_, '_> {
@@ -82,10 +104,38 @@ impl Leading for Tc<'_, '_> {
             .then_some(ends)
     }
 
-    /// `T`, and 1 if the goal computes to `IsProp T`, 2 if to `IsSet T`, `DECIDED` if to `Discrete T`.
-    fn level_of(&mut self, cx: Cx, goal: Val) -> Option<(Val, u32)> {
+    /// `T`, and its level: `HLevel(0)` for `IsContr T`, `HLevel(k)` for `k`-types (`k >= 1`), `Discrete` for `Discrete T`.
+    fn level_of(&mut self, cx: Cx, goal: Val) -> Option<(Val, LevelKind)> {
         self.m.meter.probe();
-        let (ty, pi) = self.term_pi(goal)?;
+        let forced = self.m.force(goal);
+        if let View::RecTy(labels, _) = self.m.view(forced) {
+            let names = ["0", "1"].map(|it| self.m.name(it));
+            let pair = self.m.out().labels(&names);
+            if labels == pair
+                && let Some((at, fields, _)) = self.m.record_fields(forced)
+                && fields.len() == 2
+            {
+                let ty = self.m.eval_in(at, fields[0]);
+                let (cx1, c) = self.m.assume(cx, ty);
+                let rest = self.m.eval_with(at, &[c], fields[1]);
+                if let Some((dom, pi)) = self.term_pi(rest) {
+                    let (cx2, x) = self.m.assume(cx1, dom);
+                    let path = self.m.pi_cod(pi, x);
+                    if let Some((a, b, at_ty)) = self.a_plain_path(cx2, path) {
+                        let (m, depth) = (&mut *self.m, cx2.depth as usize);
+                        if m.conv_ty(depth, ty, dom)
+                            && m.conv_ty(depth, ty, at_ty)
+                            && m.conv(depth, ty, a, x)
+                            && m.conv(depth, ty, b, c)
+                        {
+                            return Some((ty, LevelKind::HLevel(0)));
+                        }
+                    }
+                }
+            }
+            return None;
+        }
+        let (ty, pi) = self.term_pi(forced)?;
         let (cx, x) = self.m.assume(cx, ty);
         let rest = self.m.pi_cod(pi, x);
         let (again, pi) = self.term_pi(rest)?;
@@ -93,9 +143,14 @@ impl Leading for Tc<'_, '_> {
         let rest = self.m.pi_cod(pi, y);
         let rest = self.m.force(rest);
         let (path, level) = match self.m.view(rest) {
-            View::Ext(..) => (rest, 1),
-            View::Pi(..) => (self.level_of(cx, rest).filter(|it| it.1 == 1)?.0, 2),
-            _ => (self.decided(rest)?, DECIDED),
+            View::Ext(..) => (rest, LevelKind::HLevel(1)),
+            View::Pi(..) => {
+                let (inner, LevelKind::HLevel(k)) = self.level_of(cx, rest)? else {
+                    return None;
+                };
+                (inner, LevelKind::HLevel(k + 1))
+            }
+            _ => (self.decided(rest)?, LevelKind::Discrete),
         };
         let ((a, b, at), m, depth) = (
             self.a_plain_path(cx, path)?,
@@ -110,7 +165,7 @@ impl Leading for Tc<'_, '_> {
     }
 
     /// The level that the type says under all but its last `own` binders.
-    fn level_under(&mut self, cx: Cx, ty: Val, own: usize) -> Option<(Val, u32)> {
+    fn level_under(&mut self, cx: Cx, ty: Val, own: usize) -> Option<(Val, LevelKind)> {
         let outer = self
             .open_some(ty, &[], usize::MAX)
             .0
@@ -140,11 +195,16 @@ impl Leading for Tc<'_, '_> {
         {
             ty = path;
         }
+        let mut was_contr = false;
+        if let Some((inner, LevelKind::HLevel(0))) = self.level_of(cx, ty) {
+            ty = inner;
+            was_contr = true;
+        }
         while let Some((a, b, at)) = self.a_plain_path(cx, ty) {
             subjects.extend([a, b]);
             ty = at;
         }
-        let itself = subjects.is_empty().then_some(ty);
+        let itself = (!was_contr && subjects.is_empty()).then_some(ty);
         if itself.is_some() {
             let head = self.m.force(ty);
             subjects.extend(self.constant(head).iter().flat_map(|it| it.1.iter()));
@@ -298,24 +358,25 @@ impl Leading for Tc<'_, '_> {
 
     /// How many of the last of the `all` variables that the type binds are a level's own.
     fn bound_by_a_level(&mut self, cx: Cx, ty: Val, all: usize) -> u32 {
-        [4, 2]
-            .into_iter()
-            .find(|&own| own <= all && self.level_under(cx, ty, own).is_some())
+        (2..=all)
+            .rev()
+            .filter(|own| own % 2 == 0)
+            .find(|&own| self.level_under(cx, ty, own).is_some())
             .unwrap_or(0) as u32
     }
 
-    /// `pairs`: what stands for a record among the wholes, if the rule carries a statement along a retract.
+    /// `retract`: the replaced subject and what stands for it, if the rule carries a statement along a retract.
     fn leads(
         &mut self,
         cx: Cx,
-        ((wholes, highest), pairs): (&Wholes, Option<Tm>),
+        ((wholes, highest), retract): (&Wholes, Option<(Val, Tm)>),
         premise: Val,
         normal: bool,
     ) -> Leads {
         let (base, its) = (cx.depth, self.statement(cx, premise, true));
         let depth = its.cx.depth;
-        let pairs = pairs
-            .map(|it| self.m.eval_in(cx.env, it))
+        let pairs = retract
+            .map(|(_, it)| self.m.eval_in(cx.env, it))
             .map(|it| (self.spelled(cx, it, normal), base));
         let all = [&wholes[..], pairs.as_slice()].concat();
         // for each of them, whether it is a part, as written or else in head form
@@ -354,9 +415,18 @@ impl Leading for Tc<'_, '_> {
                 None => rest.push(of),
             }
         }
-        // a variable that the premise binds, and the pairs, stand for something only where nothing is kept
+        // a variable that the premise binds stands for something only where nothing is kept;
+        // `pairs` stands for the decomposed record/data type only when that replaced subject is dropped
         let none_kept = !kept.contains(&true);
-        let left = |n: usize| kept.get(n).map_or(none_kept, |kept| !kept);
+        let replaced_dropped = retract.is_some_and(|(replaced, _)| {
+            let head = self.m.force(replaced);
+            let r = (self.spelled(cx, head, normal), base);
+            wholes
+                .iter()
+                .enumerate()
+                .any(|(i, &w)| !kept[i] && self.is_a_part(w, r, base) == Some(true))
+        });
+        let left = |n: usize| kept.get(n).map_or(replaced_dropped, |kept| !kept);
         let below = |of: &Vec<Option<bool>>| {
             (0..all.len()).any(|n| left(n) && of[n].is_some_and(|all| !all || n == wholes.len()))
         };

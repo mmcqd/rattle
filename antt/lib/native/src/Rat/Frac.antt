@@ -13,7 +13,7 @@ from native.Nat use
     mul-pos, mul-sub, mul_right_comm, zero-lt-suc, ℕ_set
 from native.Rat.Dec use T, eqb, eqb_refl, eqb→eq, leb, leb→le, le→leb
 from std.Bool use Bool, false, true
-from std.HLevel use is_prop→PathP, ×_prop
+from std.HLevel use ×_prop
 from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 pub record Frac : Type 0 where
@@ -206,12 +206,7 @@ pub Lowest-prop : (a : Frac) → IsProp (Lowest a)
 Lowest-prop a = ×_prop (ℕ_set _ _) (Coprime-prop _ _)
 
 pub ext : (a b : Frac) → a.plus ≡ b.plus → a.minus ≡ b.minus → a.den ≡ b.den → a ≡ b
-ext a b p m d = λ i. record {
-  plus = p i;
-  minus = m i;
-  den = d i;
-  den-pos = is_prop→PathP (λ j. 0 < d j) (λ j. le_prop) a.den-pos b.den-pos i;
-}
+ext a b p m d = Prim.ext by le_prop (p, m, d)
 
 -- Where one of p and m is 0 and one of q and n, an equation p − m = q − n holds part by part.
 parts : (p m q n : ℕ) → p * m ≡ 0 → q * n ≡ 0 → p + n ≡ q + m → (p ≡ q) × (m ≡ n)

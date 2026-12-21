@@ -66,6 +66,7 @@ Each variant names the error's kind and a class, which a caller can go by withou
 In the report such a finding's fields stand under `"found"`.
 
 - [`src/elab/forms/cc.rs`](tactic-cc.md)
+- [`src/elab/forms/ext.rs`](tactic-ext.md)
 - [`src/elab/forms/grind/told.rs`](tactic-grind.md)
 - [`src/elab/forms/grw.rs`](tactic-grw.md)
 - [`src/elab/forms/omega.rs`](tactic-omega.md)

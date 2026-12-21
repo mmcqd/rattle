@@ -21,7 +21,7 @@ use antt_tree::finding::Kind;
 use antt_tree::syntax::TmId;
 use antt_values::globals::Field;
 use antt_values::limit::limit;
-use antt_values::{DefId, Level, Limit, Set, Tm, Val, View};
+use antt_values::{DefId, Level, Limit, Tm, Val, View};
 use std::rc::Rc;
 
 /// The steps of a short look, and of an attempt at another reading of the goal.
@@ -477,35 +477,7 @@ fn is_itself(tc: &mut Tc, fact: &Equation, h: Tm) -> bool {
 
 /// The element of a type that has just one by η, if all its fields can be written here.
 fn only_element(tc: &mut Tc, ty: Val) -> Option<Tm> {
-    let it = tc.m.only_element(tc.cx.depth, ty)?;
-    can_be_written(tc, tc.cx.depth, ty, &mut Set::default()).then_some(it)
-}
-
-fn can_be_written(tc: &mut Tc, depth: u32, ty: Val, seen: &mut Set<Val>) -> bool {
-    tc.m.deeper();
-    let ty = tc.m.force(ty);
-    if !seen.insert(ty) {
-        return true;
-    }
-    if let View::Pi(..) = tc.m.view(ty) {
-        let dom = tc.m.pi_dom(ty);
-        let x = tc.m.variable(depth, dom).1;
-        let cod = tc.m.pi_cod(ty, x);
-        return can_be_written(tc, depth + 1, cod, seen);
-    }
-    let declared = fields::declared_record(tc.m, ty);
-    if declared.is_some_and(|r| fields::private_field(tc, r).is_some()) {
-        return false;
-    }
-    let Some((mut at, types, _)) = tc.m.record_fields(ty) else {
-        return true;
-    };
-    (types.iter().zip(depth..)).all(|(&field, depth)| {
-        let field = tc.m.eval_in(at, field);
-        let x = tc.m.variable(depth, field).1;
-        at = tc.m.push_on(at, x);
-        can_be_written(tc, depth + 1, field, seen)
-    })
+    fields::only_element(tc, tc.cx.depth, ty)
 }
 
 fn nothing_is_open(tc: &Tc) -> bool {

@@ -1,10 +1,11 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! antt's own tactics (spec §4.13): `rw`, `rw⁻¹`, `simp`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `assumption`, `reify`, `first_of` and `cap`, which `Prim` exports ([`prim`]):
+//! antt's own tactics (spec §4.13): `rw`, `rw⁻¹`, `simp`, `search`, `grw`, `cc`, `omega`, `grind`, `grind_qf`, `hlevel`, `ext`, `assumption`, `reify`, `first_of` and `cap`, which `Prim` exports ([`prim`]):
 //! their shapes, options and words. What they do is `antt_tactics::ours`. They are rows like a plug-in's, and name only what is public: `tests/our_tactics_from_outside.rs` compiles these files as another crate.
 
 pub mod cc;
+pub mod ext;
 pub mod fields;
 pub mod grind;
 pub mod grw;
@@ -77,6 +78,30 @@ static CALLS: [Shape; 1] = [Shape {
     shown: "(c₁, …, cₙ)",
 }];
 
+/// `by L t`, `by L`, `t`, or nothing
+static FOR_EXT: [Shape; 4] = [
+    Shape {
+        places: &[Place::Word("by"), Place::List, Place::Term],
+        mode: Mode::Check,
+        shown: "by L t",
+    },
+    Shape {
+        places: &[Place::Word("by"), Place::List],
+        mode: Mode::Check,
+        shown: "by L",
+    },
+    Shape {
+        places: &[Place::Term],
+        mode: Mode::Check,
+        shown: "t",
+    },
+    Shape {
+        places: &[],
+        mode: Mode::Check,
+        shown: "",
+    },
+];
+
 /// `u`, which states its own type
 static AN_ELEMENT: [Shape; 1] = [Shape {
     places: &[Place::Term],
@@ -99,6 +124,12 @@ fn code(subjects: &'static [&'static [bool]], reads: Reads, matches: bool) -> Op
 
 struct Cap;
 struct Cc;
+struct Ext;
+
+/// Whether `tactic` is the built-in `Prim.ext` tactic (regardless of local aliasing or qualification).
+pub(crate) fn is_ext(tactic: &dyn Tactic) -> bool {
+    std::ptr::eq(tactic.shapes(), &FOR_EXT)
+}
 struct FirstOf;
 struct Grind;
 struct GroundFacts;
@@ -169,6 +200,40 @@ impl Tactic for Cc {
 
     fn summary(&self) -> &'static str {
         "proves the goal `a ≡ b` from the equations of `L`, each with its arguments written, and the hypotheses that are paths, by congruence closure: in any order, either way round; and any goal, if they make two constructors equal"
+    }
+}
+
+impl Tactic for Ext {
+    fn passes_over_what_is_open(&self) -> bool {
+        true
+    }
+
+    fn runs(&self) -> Option<Runs> {
+        code(&[], Reads::OfTheRest, false)
+    }
+
+    fn answer(&self, tc: &mut Tc<'_, '_>, given: Given) -> Res<Made> {
+        ours::ext(tc, given)
+    }
+
+    fn sees_all(&self) -> bool {
+        false
+    }
+
+    fn shapes(&self) -> &'static [Shape] {
+        &FOR_EXT
+    }
+
+    fn asks_for_its_goal(&self) -> bool {
+        true
+    }
+
+    fn options(&self) -> &'static [Opt] {
+        &STEPS_ALONE
+    }
+
+    fn summary(&self) -> &'static str {
+        "reduces a `Path` or `PathP` goal by cubical extensionality (functions, records, tuples, propositions via `hlevel`, and listed lemmas `by L`); checks `t` against what is left, or closes by reflexivity"
     }
 }
 
@@ -392,7 +457,7 @@ impl Tactic for Hlevel {
     }
 
     fn summary(&self) -> &'static str {
-        "proves `IsProp T`, `IsSet T` or `Discrete T` from the parts of `T`, the hypotheses and the lemmas of `L`"
+        "proves `IsContr T`, `IsProp T`, `IsSet T`, higher n-types, `PathP` or `Discrete T` from the parts of `T`, the hypotheses and the lemmas of `L`"
     }
 }
 
@@ -595,6 +660,8 @@ pub enum Failure<'a> {
     OfAnyCall(&'a antt_elab::matter::any_tactic::Finding),
     /// found by the code of `cc.rs`
     Cc(&'a cc::Finding),
+    /// found by the code of `ext.rs`
+    Ext(&'a ext::Finding),
     /// found by the code of `grind/`
     Grind(&'a grind::told::Finding),
     /// found by the code of `grw.rs`
@@ -613,6 +680,7 @@ pub enum Failure<'a> {
 pub fn failure(by: &antt_elab::matter::ByATactic) -> Option<Failure<'_>> {
     None.or_else(|| by.as_a().map(Failure::OfAnyCall))
         .or_else(|| by.as_a().map(Failure::Cc))
+        .or_else(|| by.as_a().map(Failure::Ext))
         .or_else(|| by.as_a().map(Failure::Grind))
         .or_else(|| by.as_a().map(Failure::Grw))
         .or_else(|| by.as_a().map(Failure::Omega))
@@ -622,11 +690,12 @@ pub fn failure(by: &antt_elab::matter::ByATactic) -> Option<Failure<'_>> {
 }
 
 /// The tactics that `Prim` exports, each under its name there.
-pub(crate) fn prim() -> [(&'static str, std::sync::Arc<dyn Tactic>); 14] {
+pub(crate) fn prim() -> [(&'static str, std::sync::Arc<dyn Tactic>); 15] {
     [
         ("assumption", std::sync::Arc::new(Assumption)),
         ("cap", std::sync::Arc::new(Cap)),
         ("cc", std::sync::Arc::new(Cc)),
+        ("ext", std::sync::Arc::new(Ext)),
         ("first_of", std::sync::Arc::new(FirstOf)),
         ("grind", std::sync::Arc::new(Grind)),
         ("grind_qf", std::sync::Arc::new(GroundFacts)),

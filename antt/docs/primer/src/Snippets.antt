@@ -329,6 +329,9 @@ t12 : (P : ℕ → Type 0)
     → (k : ℕ) → IsProp (P k × ((n : ℕ) → P n → P (suc n)) × ¬ P zero)
 t12 P h k = hlevel
 
+t12_ext : (f g : ℕ → ℕ) → ((n : ℕ) → f n ≡ g n) → f ≡ g
+t12_ext f g h = ext λ n. h n
+
 t13 : (P : ℕ → Type 0) (n : ℕ)
     → P n × (P zero × n ≡ zero)
     → (P (suc n) → n ≡ zero × P (suc n)) × n ≡ n

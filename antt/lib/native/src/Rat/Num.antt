@@ -7,7 +7,7 @@ use Prim.Native.Nat as N
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌ as ◌*ₙ◌, ◌<◌ as ◌<ₙ◌
 from native.Bridge use le_prop
 from native.Gcd use
-    Coprime, Coprime-div-gcd, Coprime-one, Coprime-prop, gcd, gcd-dvd_left, gcd-dvd_right
+    Coprime, Coprime-div-gcd, Coprime-one, gcd, gcd-dvd_left, gcd-dvd_right
 use native.Int as Z
 from native.Int use
     cases, diff, diff_parts, down, linear, nat_abs, of_nat, one_part, ring_laws, sign, up, ℤ,
@@ -21,7 +21,6 @@ from native.Rat.Frac use Frac, frac
 from native.Rat.LowestTerms use
     Same-of_eq, den, den-pos, lowest, lowest-Lowest, lowest-mk, mk-lowest, num_down, num_up
 from std.Equiv use Iso
-from std.HLevel use is_prop→PathP
 from std.Logic use inl, inr, ◌↔◌
 use std.Logic.Iff
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -327,11 +326,6 @@ unfoldable pub ℚ-Iso-Reduced : Iso ℚ Reduced
 ℚ-Iso-Reduced = record {
   fun = λ x. (num x, den x, den-pos x, num-den-Coprime x);
   inv = λ r. fraction r.0 r.1;
-  rinv = λ r i.
-      let n = num-fraction r.0 r.2 r.3 in
-      let d = den-fraction r.0 r.2 r.3 in
-      (n i, d i, is_prop→PathP (λ j. 0 <ₙ d j) (λ j. le_prop) (den-pos _) r.2 i,
-        is_prop→PathP (λ j. Coprime (nat_abs (n j)) (d j)) (λ j. Coprime-prop _ _)
-          (num-den-Coprime _) r.3 i);
+  rinv = λ r. Prim.ext by le_prop (num-fraction r.0 r.2 r.3, den-fraction r.0 r.2 r.3);
   linv = fraction-num-den;
 }

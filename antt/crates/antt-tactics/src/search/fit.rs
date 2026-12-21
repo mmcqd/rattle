@@ -27,6 +27,8 @@ pub(super) type Built = (Head, Val, Rc<[bool]>);
 pub enum Rule {
     /// a variable of function type: level, type, and for each argument whether it is a premise
     Hypothesis(u32, Val, Rc<[bool]>),
+    /// a level-saying field of a record (or Π-record) hypothesis: term valid at `at_depth`, `at_depth`, type, premises
+    Field(Tm, u32, Val, Rc<[bool]>),
     /// a listed lemma, by its number among the facts
     Fact(usize),
     /// of `hlevel`; none, if the goal has no such shape
@@ -196,6 +198,19 @@ impl Seeker<'_, '_, '_> {
                     .for_each(|it| it.fitted.set(true));
                 Some(fitted)
             }
+            Rule::Field(term, at_depth, ty, premise) => {
+                let (laid, takes) = (self.laid_out(*ty), self.beneath(goal).0);
+                let pattern = Pattern {
+                    of: None,
+                    args: &laid.args[..laid.args.len().checked_sub(takes)?],
+                    open: &laid.open,
+                    levels: &[],
+                };
+                let mut start = self.unfilled(None, *ty, pattern.args, premise.clone());
+                let head = self.tc.m.shift(*term, self.cx.depth - *at_depth);
+                start.head = Head::Function(head, None);
+                self.matched(start, &pattern, (laid.end, goal, takes), &[])
+            }
             Rule::Shape(made) => {
                 let (term, ty, premise) = made.clone()?;
                 let applied = premise.len().checked_sub(self.beneath(goal).0)?;
@@ -322,7 +337,7 @@ impl Seeker<'_, '_, '_> {
         }
         let state = &self.rules.search;
         let (own, mut b) = (state.own, self.binds());
-        if state.by_normal_forms && takes > 1 {
+        if state.by_normal_forms {
             both = crate::hlevel::of_one_level(self.tc, cx, both.0, goal).unwrap_or(both);
         }
         let mut vars = Vars::new(pattern.open, pattern.levels, state.peels);
@@ -606,6 +621,24 @@ impl Seeker<'_, '_, '_> {
             }
             (it.filled[it.next], it.looked_up) = (self.instance_of(ty), it.next + 1);
         }
+    }
+
+    /// Advances `self.cx` to `cx` (an extension of the current context) and shifts `it`'s head term accordingly.
+    pub fn advance(&mut self, it: &mut Instance, cx: Cx) {
+        let by = cx.depth - self.cx.depth;
+        if by > 0 {
+            match &mut it.head {
+                Head::Body(t) => *t = self.tc.m.shifted(*t, it.filled.len() as u32, by),
+                Head::Function(t, _) => *t = self.tc.m.shift(*t, by),
+            }
+            self.cx = cx;
+        }
+    }
+
+    /// Fills the current open argument and refreshes dependent later argument types.
+    pub fn fill_and_lay(&mut self, it: &mut Instance, proof: Proof) -> bool {
+        it.fill(proof);
+        self.lay(it, &[], &[]).is_some()
     }
 
     /// The proof; none if an argument is open, or the end has not been seen to convert with the goal.

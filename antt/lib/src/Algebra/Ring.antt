@@ -2,7 +2,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Commutative rings and their homomorphisms, as flat records in the way of `Group`.
-from std.HLevel use is_prop→PathP
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
 
 pub record CommRing {ℓ} (R : Type ℓ) : Type ℓ where
@@ -35,16 +34,7 @@ pub RingHom-ext {ℓ κ} :
     {R : Type ℓ} {S : Type κ} {𝓡 : CommRing R} {𝓢 : CommRing S} (f g : RingHom 𝓡 𝓢)
     → ((x : R) → f.fun x ≡ g.fun x)
     → f ≡ g
-RingHom-ext {R} {𝓡} {𝓢} f g h = λ i. record {
-  fun = λ x. h x i;
-  pres_one = is_prop→PathP (λ j. h 𝓡.𝟙 j ≡ 𝓢.𝟙) (λ j. 𝓢.is_set _ _) f.pres_one g.pres_one i;
-  pres_add = λ x y.
-      is_prop→PathP (λ j. h (𝓡.◌+◌ x y) j ≡ 𝓢.◌+◌ (h x j) (h y j)) (λ j. 𝓢.is_set _ _)
-        (f.pres_add x y) (g.pres_add x y) i;
-  pres_mul = λ x y.
-      is_prop→PathP (λ j. h (𝓡.◌*◌ x y) j ≡ 𝓢.◌*◌ (h x j) (h y j)) (λ j. 𝓢.is_set _ _)
-        (f.pres_mul x y) (g.pres_mul x y) i;
-}
+RingHom-ext {𝓢} f g h = ext h
 
 mod _ {ℓ} {R : Type ℓ} (𝓡 : CommRing R) where
   open 𝓡 use mul-one, mul_assoc, 𝟙, ◌*◌

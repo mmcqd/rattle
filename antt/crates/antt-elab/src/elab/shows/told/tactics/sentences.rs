@@ -166,6 +166,10 @@ pub(super) fn doing(
             "what this call of `{tactic}` sees",
             "Each call is handed its goal and the variables in its reach, and the declaration pays for that at each of its calls. Prove a part as a lemma of its own, with fewer variables in scope, or list what a call needs after `only`",
         ].map(|it| filled(by, it, fields))),
+        "ext-reducing" => Some([
+            "how to reduce the goal by extensionality (`ext`)".into(),
+            "`ext` reduces functions, records, tuples, propositions (via `hlevel`) and listed lemmas in `by L`. Ways round it: pass a smaller `by` list, prove an `IsProp` or `IsSet` lemma apart so `hlevel` does not search from scratch, or write the path by hand".into(),
+        ]),
         "rw" | "rw-reading" => Some(super::rewriting::doing(by, code, fields)),
         "omega-solving" => super::of_omega::doing(by, fields),
         "simp-rounds" | "reify-reading-off-values" => super::simp::doing(by, code, fields),
@@ -180,6 +184,47 @@ pub(super) fn account(by: &mut Maker<'_, '_, '_, '_, '_>, code: &str, fields: &F
         "rw" => super::rewriting::account(by, fields),
         "cc-went" => by.went(fields),
         "simp" => super::simp::account(by, fields),
+        "ext" => ext_account(by, fields),
         _ => filled(by, code, fields),
     }
+}
+
+fn ext_account(by: &mut Maker<'_, '_, '_, '_, '_>, fields: &Fields) -> String {
+    let by_refl = field(fields, "by_refl") == Some(&Part::Flag(true));
+    let by_hlevel = field(fields, "by_hlevel") == Some(&Part::Flag(true));
+    let mut parts = Vec::new();
+    match field(fields, "left").filter(|it| **it != Part::Absent) {
+        Some(left) => {
+            let shown = crate::message::antt_syntax::clipped(&by.said(left), 160);
+            if by_refl {
+                parts.push(format!("reduced to `{shown}`, closed by `refl`"));
+            } else {
+                parts.push(format!("reduced to `{shown}`"));
+            }
+        }
+        None => {
+            if by_hlevel {
+                parts.push("closed by `hlevel`".to_string());
+            } else {
+                parts.push("closed".to_string());
+            }
+        }
+    }
+    if let Some(dropped @ Part::List(items)) = field(fields, "dropped")
+        && !items.is_empty()
+    {
+        let mut s = format!("dropped {}", by.said(dropped));
+        if let Some(&Part::Number(_, more)) = field(fields, "more_dropped")
+            && more > 0
+        {
+            s.push_str(&format!(" and {more} more"));
+        }
+        parts.push(s);
+    }
+    if let Some(used @ Part::List(items)) = field(fields, "used")
+        && !items.is_empty()
+    {
+        parts.push(format!("used {}", by.said(used)));
+    }
+    format!("`ext`: {}", parts.join("; "))
 }

@@ -14,8 +14,7 @@
 from std.Former use
     All, Count, Former, Row, arity, build, build-children, children, children-build, map-children,
     none_left, one_more, over
-from std.HLevel use Π_prop, Σ_prop_path
-from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub data Part : Type 0 where
   whole : Part
@@ -155,8 +154,7 @@ mod _ {ℓ} (f : Former {ℓ}) where
     pub initial :
         IsSet A
         → IsContr ((h : Mu f → A) × ((x : f.Of (Mu f)) → h (roll x) ≡ alg (f.map (Mu f) A h x)))
-    initial set = ((fold, fold-roll),
-        λ m. Σ_prop_path (λ h. Π_prop λ x. set _ _) (fun_ext (fold_unique m.0 m.1)))
+    initial set = ((fold, fold-roll), λ m. ext (fold_unique m.0 m.1))
 
   mod _ (A : Type ℓ) where
     abbrev pub beside : (n : Count) → Row (Mu f) n → Row A n → Row (Mu f × A) n

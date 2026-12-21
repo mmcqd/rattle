@@ -114,6 +114,13 @@ impl Default for State {
     }
 }
 
+impl State {
+    /// Allows rules with an open unknown (such as an argument named by a later premise's type).
+    pub(crate) fn allow_unknowns(&mut self) {
+        self.may.unknowns = true;
+    }
+}
+
 /// What a search may use beside hypotheses and the list.
 #[derive(Clone, Copy, Default)]
 struct Means {
